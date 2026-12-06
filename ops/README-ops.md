@@ -10,6 +10,8 @@ Arquitetura: Cloudflare (DNS + proxy + TLS) → VM Oracle Cloud Always Free → 
 
 ## 1. Primeira instalação / migração para esta versão
 
+> Guia passo a passo completo, com testes e plano para voltar atrás: [`DEPLOY.md`](DEPLOY.md).
+
 > Esta versão muda a forma de login (palavras-passe definidas pelo próprio membro através de link),
 > passa a usar migrações Prisma e endurece o nginx. Seguir os passos **por esta ordem**.
 

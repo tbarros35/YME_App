@@ -111,12 +111,21 @@ async function main() {
     where: { email: adminEmail },
   });
 
-  if (!existingAdmin && (!adminPassword || (isProduction && adminPassword.length < 12))) {
+  // Se já existe algum administrador ativo, não é preciso criar a conta inicial (evita que o
+  // backend falhe ao arrancar só porque SEED_ADMIN_EMAIL não corresponde ao admin atual).
+  const anyActiveAdmin = existingAdmin
+    ? null
+    : await prisma.user.findFirst({ where: { role: Role.ADMIN, isActive: true }, select: { id: true } });
+  const shouldCreateAdmin = !existingAdmin && !anyActiveAdmin;
+
+  if (shouldCreateAdmin && (!adminPassword || (isProduction && adminPassword.length < 12))) {
     throw new Error('SEED_ADMIN_PASSWORD em falta ou demasiado curta (mínimo 12 caracteres) para criar a conta de administrador.');
   }
   const passwordHash = await bcrypt.hash(adminPassword || crypto.randomBytes(16).toString('hex'), 12);
 
-  if (!existingAdmin) {
+  if (!existingAdmin && !shouldCreateAdmin) {
+    console.log(`✓ Já existe um administrador ativo; conta inicial (${adminEmail}) não criada.`);
+  } else if (!existingAdmin) {
     await prisma.user.create({
       data: {
         email: adminEmail,
@@ -138,17 +147,9 @@ async function main() {
     });
     console.log(`👑 Conta Administrador Principal (CEO - Executive Board) criada: ${adminEmail}`);
   } else {
-    // Atualizar departamento e cargo se necessário
-    await prisma.user.update({
-      where: { email: adminEmail },
-      data: {
-        departmentId: departmentMap['Executive Board'],
-        position: 'CEO',
-        mustChangePassword: false,
-        role: Role.ADMIN,
-      },
-    });
-    console.log(`✓ Conta Administrador Principal atualizada para Executive Board (CEO): ${adminEmail}`);
+    // Não alterar uma conta existente: o cargo/permissões são geridos no backoffice
+    // (antes era reposta como ADMIN a cada arranque, o que impedia retirar-lhe o acesso).
+    console.log(`✓ Conta de administrador inicial já existe: ${adminEmail}`);
   }
 
   // Se estivermos em PRODUÇÃO, terminamos aqui para manter a base de dados limpa

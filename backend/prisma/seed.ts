@@ -11,6 +11,7 @@ import {
   CalendarCategory,
 } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 
 const prisma = new PrismaClient({
   datasources: {
@@ -102,14 +103,18 @@ async function main() {
 
   // 2. Criar ou garantir Conta de Administrador Principal (Executive Board - CEO)
   const adminEmail = process.env.SEED_ADMIN_EMAIL || 'admin@yme.pt';
-  const adminPassword = process.env.SEED_ADMIN_PASSWORD || 'password123';
+  // Em produção a password inicial do admin tem de vir do .env (nunca um valor por omissão)
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD || (isProduction ? '' : 'password123');
   const adminName = process.env.SEED_ADMIN_NAME || 'Rodrigo Antunes';
-
-  const passwordHash = await bcrypt.hash(adminPassword, 10);
 
   const existingAdmin = await prisma.user.findUnique({
     where: { email: adminEmail },
   });
+
+  if (!existingAdmin && (!adminPassword || (isProduction && adminPassword.length < 12))) {
+    throw new Error('SEED_ADMIN_PASSWORD em falta ou demasiado curta (mínimo 12 caracteres) para criar a conta de administrador.');
+  }
+  const passwordHash = await bcrypt.hash(adminPassword || crypto.randomBytes(16).toString('hex'), 12);
 
   if (!existingAdmin) {
     await prisma.user.create({

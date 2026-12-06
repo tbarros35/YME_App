@@ -64,7 +64,7 @@ function parseCSVLine(line) {
   return result;
 }
 
-const csvPath = path.resolve(__dirname, '../prisma/members_import.csv');
+const csvPath = path.resolve(__dirname, '../private-data/members_import.csv');
 const csv = fs.readFileSync(csvPath, 'utf8');
 const members = parseCSV(csv);
 console.log('Total members found:', members.length);

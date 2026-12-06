@@ -4,9 +4,7 @@ import { SupportService } from '../services/support.service';
 import { SupportCategory, SupportStatus } from '@prisma/client';
 
 const createTicketSchema = z.object({
-  category: z.enum(['SAD_EVALUATION', 'WALLET', 'OTHER'], {
-    errorMap: () => ({ message: 'Categoria de suporte inválida. Escolha: SAD_EVALUATION, WALLET ou OTHER' }),
-  }),
+  category: z.enum(['SAD_EVALUATION', 'WALLET', 'OTHER'], { error: 'Categoria de suporte inválida. Escolha: SAD_EVALUATION, WALLET ou OTHER' }),
   message: z.string().min(3, 'Por favor adiciona uma descrição com pelo menos 3 caracteres'),
   subject: z.string().optional(),
 });
@@ -16,9 +14,7 @@ const addMessageSchema = z.object({
 });
 
 const updateStatusSchema = z.object({
-  status: z.enum(['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'], {
-    errorMap: () => ({ message: 'Estado inválido' }),
-  }),
+  status: z.enum(['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'], { error: 'Estado inválido' }),
 });
 
 export class SupportController {

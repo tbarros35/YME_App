@@ -1,17 +1,22 @@
 import { Router } from 'express';
 import { UserController } from '../controllers/user.controller';
 import { authenticate, requireRole } from '../middlewares/auth';
-import { uploadAvatar } from '../middlewares/upload';
+import { uploadAvatar, verifyUploadedFile } from '../middlewares/upload';
 import { Role } from '@prisma/client';
 
 const router = Router();
 
-// Member access
+// Acesso de qualquer membro
 router.get('/dashboard', authenticate, UserController.getDashboardSummary);
 router.get('/departments', authenticate, UserController.getDepartments);
-router.post('/profile/avatar', authenticate, uploadAvatar.single('avatar'), UserController.uploadAvatar);
+router.get('/contacts', authenticate, UserController.getContacts);
+router.get('/me/export', authenticate, UserController.exportMyData);
+router.post('/profile/avatar', authenticate, uploadAvatar.single('avatar'), verifyUploadedFile('image'), UserController.uploadAvatar);
 
-// Directory access (Admins, Directors, or HR members)
+// Registo de auditoria (apenas Executive Board)
+router.get('/audit-log', authenticate, requireRole(Role.ADMIN), UserController.getAuditLog);
+
+// Diretório (Admins, Diretores, RH e Legal & Finance)
 router.get(
   '/',
   authenticate,
@@ -32,10 +37,10 @@ router.get(
 
 router.get('/:id', authenticate, requireRole(Role.DIRECTOR, Role.ADMIN), UserController.getById);
 
-// Admin-only Executive Board Member Management
+// Gestão de membros (apenas Executive Board)
 router.post('/', authenticate, requireRole(Role.ADMIN), UserController.create);
 router.put('/:id', authenticate, requireRole(Role.ADMIN), UserController.update);
-router.put('/:id/password', authenticate, requireRole(Role.ADMIN), UserController.updatePassword);
+router.post('/:id/password-reset', authenticate, requireRole(Role.ADMIN), UserController.sendPasswordReset);
 router.delete('/:id', authenticate, requireRole(Role.ADMIN), UserController.delete);
 
 export default router;

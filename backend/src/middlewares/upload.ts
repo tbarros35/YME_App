@@ -1,175 +1,113 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
+import { Request, Response, NextFunction } from 'express';
+import { UPLOAD_FOLDERS, UploadFolder } from '../lib/fileUrls';
+import { httpError } from '../lib/errors';
 
-const sadUploadsDir = path.resolve(__dirname, '../../uploads/sad');
-const receiptsUploadsDir = path.resolve(__dirname, '../../uploads/receipts');
-const proofsUploadsDir = path.resolve(__dirname, '../../uploads/proofs');
-const avatarsUploadsDir = path.resolve(__dirname, '../../uploads/avatars');
+export const UPLOADS_ROOT = path.resolve(__dirname, '../../uploads');
 
-// Ensure upload directories exist
-[sadUploadsDir, receiptsUploadsDir, proofsUploadsDir, avatarsUploadsDir].forEach((dir) => {
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-});
+for (const folder of UPLOAD_FOLDERS) {
+  fs.mkdirSync(path.join(UPLOADS_ROOT, folder), { recursive: true });
+}
 
-// Storage for SAD reports
-const sadStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    if (!fs.existsSync(sadUploadsDir)) {
-      fs.mkdirSync(sadUploadsDir, { recursive: true });
+type Kind = 'pdf' | 'image' | 'pdfOrImage';
+
+const PDF_TYPES: Record<string, string> = { '.pdf': 'application/pdf' };
+const IMAGE_TYPES: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+};
+
+const allowedFor = (kind: Kind): Record<string, string> =>
+  kind === 'pdf' ? PDF_TYPES : kind === 'image' ? IMAGE_TYPES : { ...PDF_TYPES, ...IMAGE_TYPES };
+
+const KIND_ERROR: Record<Kind, string> = {
+  pdf: 'Formato de ficheiro inválido. O relatório deve ser um documento PDF (.pdf).',
+  image: 'Formato inválido. A imagem deve ser .png, .jpg, .jpeg ou .webp.',
+  pdfOrImage:
+    'Formato de ficheiro inválido. O comprovativo deve ser uma imagem (.png, .jpg, .jpeg, .webp) ou PDF (.pdf).',
+};
+
+/** Verifica os "magic bytes" do ficheiro: não confiamos apenas na extensão nem no mimetype enviado pelo browser. */
+export const detectFileType = (buffer: Buffer): 'pdf' | 'png' | 'jpeg' | 'webp' | null => {
+  if (buffer.length >= 5 && buffer.subarray(0, 5).toString('latin1') === '%PDF-') return 'pdf';
+  if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))
+    return 'png';
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'jpeg';
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString('latin1') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('latin1') === 'WEBP'
+  )
+    return 'webp';
+  return null;
+};
+
+const createUploader = (folder: UploadFolder, prefix: string, kind: Kind, maxMb: number) => {
+  const allowed = allowedFor(kind);
+  return multer({
+    storage: multer.diskStorage({
+      destination: (_req, _file, cb) => cb(null, path.join(UPLOADS_ROOT, folder)),
+      // Nome totalmente aleatório: não expõe o nome original nem é adivinhável
+      filename: (_req, file, cb) => {
+        const ext = path.extname(file.originalname).toLowerCase();
+        cb(null, `${prefix}_${crypto.randomUUID()}${ext === '.jpeg' ? '.jpg' : ext}`);
+      },
+    }),
+    fileFilter: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase();
+      const expectedMime = allowed[ext];
+      const mimeOk = expectedMime && (file.mimetype === expectedMime || file.mimetype === 'image/jpg');
+      if (mimeOk) cb(null, true);
+      else cb(httpError(400, 'INVALID_FILE_TYPE', KIND_ERROR[kind]));
+    },
+    limits: { fileSize: maxMb * 1024 * 1024, files: 1 },
+  });
+};
+
+/** Depois do multer: confirma o conteúdo real do ficheiro e apaga-o se não corresponder. */
+export const verifyUploadedFile = (kind: Kind) => (req: Request, _res: Response, next: NextFunction) => {
+  if (!req.file) return next();
+  const filePath = req.file.path;
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    const header = Buffer.alloc(16);
+    fs.readSync(fd, header, 0, 16, 0);
+    fs.closeSync(fd);
+    const detected = detectFileType(header);
+    const ok =
+      detected !== null &&
+      (kind === 'pdfOrImage' || (kind === 'pdf' ? detected === 'pdf' : detected !== 'pdf'));
+    if (!ok) {
+      fs.rmSync(filePath, { force: true });
+      return next(httpError(400, 'INVALID_FILE_CONTENT', KIND_ERROR[kind]));
     }
-    cb(null, sadUploadsDir);
-  },
-  filename: (_req, file, cb) => {
-    const cleanOriginalName = file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
-    const ext = path.extname(cleanOriginalName) || '.pdf';
-    const baseName = path.basename(cleanOriginalName, ext);
-    cb(null, `sad_${baseName}_${uniqueSuffix}${ext}`);
-  },
-});
-
-const sadFileFilter = (
-  _req: any,
-  file: Express.Multer.File,
-  cb: multer.FileFilterCallback
-) => {
-  if (file.mimetype === 'application/pdf' || file.originalname.toLowerCase().endsWith('.pdf')) {
-    cb(null, true);
-  } else {
-    const err: any = new Error('Formato de ficheiro inválido. O relatório de SAD deve ser um documento PDF (.pdf).');
-    err.statusCode = 400;
-    err.code = 'INVALID_FILE_TYPE';
-    cb(err);
+    next();
+  } catch (err) {
+    fs.rmSync(filePath, { force: true });
+    next(err);
   }
 };
 
-export const uploadSadReport = multer({
-  storage: sadStorage,
-  fileFilter: sadFileFilter,
-  limits: {
-    fileSize: 25 * 1024 * 1024, // 25 MB max
-  },
-});
-
-// File filter for receipts & proof (PDF or Images)
-const docOrImageFilter = (
-  _req: any,
-  file: Express.Multer.File,
-  cb: multer.FileFilterCallback
-) => {
-  const allowedMimeTypes = [
-    'application/pdf',
-    'image/jpeg',
-    'image/jpg',
-    'image/png',
-    'image/webp',
-  ];
-  const allowedExtensions = ['.pdf', '.jpg', '.jpeg', '.png', '.webp'];
-  const ext = path.extname(file.originalname).toLowerCase();
-
-  if (allowedMimeTypes.includes(file.mimetype) || allowedExtensions.includes(ext)) {
-    cb(null, true);
-  } else {
-    const err: any = new Error(
-      'Formato de ficheiro inválido. O comprovativo deve ser uma imagem (.png, .jpg, .jpeg, .webp) ou documento PDF (.pdf).'
-    );
-    err.statusCode = 400;
-    err.code = 'INVALID_FILE_TYPE';
-    cb(err);
-  }
+/** Converte "/uploads/sad/x.pdf" no caminho absoluto em disco (com proteção contra path traversal). */
+export const resolveUploadPath = (publicPath: string | null | undefined): string | null => {
+  if (!publicPath) return null;
+  const match = /^\/uploads\/(sad|receipts|proofs|avatars)\/([A-Za-z0-9._-]+)$/.exec(publicPath);
+  if (!match) return null;
+  const full = path.resolve(UPLOADS_ROOT, match[1], match[2]);
+  return full.startsWith(UPLOADS_ROOT + path.sep) ? full : null;
 };
 
-// Storage for Reimbursement Receipts (Invoices)
-const receiptStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    if (!fs.existsSync(receiptsUploadsDir)) {
-      fs.mkdirSync(receiptsUploadsDir, { recursive: true });
-    }
-    cb(null, receiptsUploadsDir);
-  },
-  filename: (_req, file, cb) => {
-    const cleanOriginalName = file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
-    const ext = path.extname(cleanOriginalName) || '.pdf';
-    const baseName = path.basename(cleanOriginalName, ext);
-    cb(null, `fatura_${baseName}_${uniqueSuffix}${ext}`);
-  },
-});
-
-export const uploadReimbursementReceipt = multer({
-  storage: receiptStorage,
-  fileFilter: docOrImageFilter,
-  limits: {
-    fileSize: 25 * 1024 * 1024,
-  },
-});
-
-// Storage for Refund Proofs (Uploaded by Admin upon approval)
-const proofStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    if (!fs.existsSync(proofsUploadsDir)) {
-      fs.mkdirSync(proofsUploadsDir, { recursive: true });
-    }
-    cb(null, proofsUploadsDir);
-  },
-  filename: (_req, file, cb) => {
-    const cleanOriginalName = file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
-    const ext = path.extname(cleanOriginalName) || '.pdf';
-    const baseName = path.basename(cleanOriginalName, ext);
-    cb(null, `devolucao_${baseName}_${uniqueSuffix}${ext}`);
-  },
-});
-
-export const uploadRefundProof = multer({
-  storage: proofStorage,
-  fileFilter: docOrImageFilter,
-  limits: {
-    fileSize: 25 * 1024 * 1024,
-  },
-});
-
-// Storage for User Profile Avatars
-const avatarStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    if (!fs.existsSync(avatarsUploadsDir)) {
-      fs.mkdirSync(avatarsUploadsDir, { recursive: true });
-    }
-    cb(null, avatarsUploadsDir);
-  },
-  filename: (_req, file, cb) => {
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
-    const ext = path.extname(file.originalname).toLowerCase() || '.png';
-    cb(null, `avatar_${uniqueSuffix}${ext}`);
-  },
-});
-
-const avatarImageFilter = (
-  _req: any,
-  file: Express.Multer.File,
-  cb: multer.FileFilterCallback
-) => {
-  const allowedMimeTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-  const allowedExtensions = ['.jpg', '.jpeg', '.png', '.webp'];
-  const ext = path.extname(file.originalname).toLowerCase();
-
-  if (allowedMimeTypes.includes(file.mimetype) || allowedExtensions.includes(ext)) {
-    cb(null, true);
-  } else {
-    const err: any = new Error('Formato inválido. A foto de perfil deve ser uma imagem (.png, .jpg, .jpeg, .webp).');
-    err.statusCode = 400;
-    err.code = 'INVALID_FILE_TYPE';
-    cb(err);
-  }
+export const deleteUploadedFile = (publicPath: string | null | undefined) => {
+  const full = resolveUploadPath(publicPath);
+  if (full) fs.rm(full, { force: true }, () => undefined);
 };
 
-export const uploadAvatar = multer({
-  storage: avatarStorage,
-  fileFilter: avatarImageFilter,
-  limits: {
-    fileSize: 10 * 1024 * 1024, // 10 MB max
-  },
-});
+export const uploadSadReport = createUploader('sad', 'sad', 'pdf', 25);
+export const uploadReimbursementReceipt = createUploader('receipts', 'fatura', 'pdfOrImage', 25);
+export const uploadRefundProof = createUploader('proofs', 'devolucao', 'pdfOrImage', 25);
+export const uploadAvatar = createUploader('avatars', 'avatar', 'image', 5);

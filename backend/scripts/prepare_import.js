@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const csvPath = path.resolve(__dirname, '../prisma/members_import.csv');
+const csvPath = path.resolve(__dirname, '../private-data/members_import.csv');
 const rawCSV = fs.readFileSync(csvPath, 'utf8');
 
 function parseCSV(content) {
@@ -279,7 +279,7 @@ const rawMembers = parseCSV(rawCSV);
 const processedMembers = rawMembers.map(processMember);
 
 fs.writeFileSync(
-  path.resolve(__dirname, 'processed_members.json'),
+  path.resolve(__dirname, '../private-data/processed_members.json'),
   JSON.stringify(processedMembers, null, 2),
   'utf8'
 );

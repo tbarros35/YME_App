@@ -1,5 +1,6 @@
 import { prisma } from '../config/prisma';
 import { SupportCategory, SupportStatus } from '@prisma/client';
+import { NotificationService } from './notification.service';
 
 export interface AuthenticatedUserContext {
   id: string;
@@ -385,6 +386,14 @@ export class SupportService {
         },
       }),
     ]);
+
+    if (isStaffReply) {
+      NotificationService.notify([ticket.userId], {
+        title: '💬 Nova resposta ao teu pedido de suporte',
+        body: `${user.fullName}: ${content.trim().slice(0, 100)}`,
+        url: '/?support=' + ticketId,
+      });
+    }
 
     return message;
   }

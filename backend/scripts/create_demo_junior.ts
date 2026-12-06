@@ -38,8 +38,9 @@ async function main() {
   }
 
   // 3. Criar utilizador
-  const plainPassword = 'Demo2026!';
-  const passwordHash = await bcrypt.hash(plainPassword, 10);
+  // Nunca deixar passwords fixas no código: gera uma aleatória (ou usa DEMO_PASSWORD)
+  const plainPassword = process.env.DEMO_PASSWORD || require('crypto').randomBytes(12).toString('base64url');
+  const passwordHash = await bcrypt.hash(plainPassword, 12);
 
   const user = await prisma.user.create({
     data: {

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { SadController } from '../controllers/sad.controller';
 import { authenticate, requireSadPermission } from '../middlewares/auth';
-import { uploadSadReport } from '../middlewares/upload';
+import { uploadSadReport, verifyUploadedFile } from '../middlewares/upload';
 
 const router = Router();
 
@@ -15,6 +15,7 @@ router.post(
   authenticate,
   requireSadPermission,
   uploadSadReport.single('reportPdf'),
+  verifyUploadedFile('pdf'),
   SadController.create
 );
 

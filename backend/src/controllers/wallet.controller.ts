@@ -5,16 +5,14 @@ import { WalletService } from '../services/wallet.service';
 
 const createTransactionSchema = z.object({
   userId: z.string().uuid('Invalid user ID format'),
-  amount: z.number().refine((val) => val !== 0, 'Amount cannot be zero'),
-  type: z.nativeEnum(WalletType, {
-    errorMap: () => ({ message: 'Invalid wallet transaction type' }),
-  }),
-  description: z.string().min(3, 'Description must have at least 3 characters'),
+  amount: z.number().finite().refine((val) => val !== 0, 'O montante não pode ser zero').refine((v) => Math.abs(v) <= 10000, 'Montante demasiado elevado'),
+  type: z.nativeEnum(WalletType, { error: 'Invalid wallet transaction type' }),
+  description: z.string().trim().min(3, 'A descrição deve ter pelo menos 3 caracteres').max(500),
 });
 
 const createWalletRequestSchema = z.object({
-  amount: z.number().positive('O montante deve ser superior a zero'),
-  justification: z.string().min(5, 'A justificação deve ter pelo menos 5 caracteres'),
+  amount: z.number().finite().positive('O montante deve ser superior a zero').max(10000, 'Montante demasiado elevado'),
+  justification: z.string().trim().min(5, 'A justificação deve ter pelo menos 5 caracteres').max(1000),
 });
 
 const rejectRequestSchema = z.object({
@@ -53,7 +51,7 @@ export class WalletController {
   static async createTransaction(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const validated = createTransactionSchema.parse(req.body);
-      const transaction = await WalletService.createTransaction(validated);
+      const transaction = await WalletService.createTransaction(validated, req.user!.id);
 
       res.status(201).json({
         message: 'Wallet transaction recorded successfully',
@@ -165,7 +163,7 @@ export class WalletController {
       const amount = req.body.amount ? parseFloat(req.body.amount) : NaN;
       const justification = req.body.justification;
 
-      if (isNaN(amount) || amount <= 0) {
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 10000) {
         res.status(400).json({
           error: {
             code: 'INVALID_AMOUNT',
@@ -175,7 +173,7 @@ export class WalletController {
         return;
       }
 
-      if (!justification || justification.trim().length < 5) {
+      if (typeof justification !== 'string' || justification.trim().length < 5 || justification.length > 1000) {
         res.status(400).json({
           error: {
             code: 'JUSTIFICATION_REQUIRED',
@@ -284,7 +282,7 @@ export class WalletController {
     try {
       const { id } = req.params;
       const reviewerId = req.user!.id;
-      const reason = req.body.reason;
+      const reason = typeof req.body.reason === 'string' ? req.body.reason.slice(0, 1000) : undefined;
 
       const result = await WalletService.rejectReimbursement(id, reviewerId, reason);
       res.status(200).json({

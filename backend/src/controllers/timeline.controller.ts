@@ -6,9 +6,7 @@ import { TimelineService } from '../services/timeline.service';
 const createTimelineSchema = z.object({
   userId: z.string().uuid('Invalid user ID format'),
   title: z.string().min(2, 'Title is required'),
-  category: z.nativeEnum(TimelineCategory, {
-    errorMap: () => ({ message: 'Invalid timeline category' }),
-  }),
+  category: z.nativeEnum(TimelineCategory, { error: 'Invalid timeline category' }),
   description: z.string().optional(),
   roleStep: z.string().min(2, 'O cargo associado ao marco é obrigatório').optional(),
   eventDate: z.string().min(4, 'Valid event date string or ISO format required'),

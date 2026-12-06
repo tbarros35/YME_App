@@ -1,7 +1,38 @@
-import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import { prisma } from '../config/prisma';
-import { Role } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import { EmailService } from './email.service';
+import { PasswordTokenService } from './passwordToken.service';
+import { AuditService } from './audit.service';
+import { hashPassword } from '../lib/password';
+import { httpError } from '../lib/errors';
+import { deleteUploadedFile } from '../middlewares/upload';
+
+/** Hash de uma password aleatória que ninguém conhece: a conta só fica utilizável depois de ativada pelo link. */
+const unusablePasswordHash = () => hashPassword(crypto.randomBytes(32).toString('hex'));
+
+const departmentsInclude = {
+  department: { select: { id: true, name: true } },
+  assignedDepartment: { select: { id: true, name: true } },
+} satisfies Prisma.UserInclude;
+
+const memberSelect = {
+  id: true,
+  email: true,
+  fullName: true,
+  role: true,
+  position: true,
+  careerHistory: true,
+  taskgroups: true,
+  isActive: true,
+  mustChangePassword: true,
+  passwordChangedAt: true,
+  departmentId: true,
+  department: { select: { id: true, name: true } },
+  assignedDepartmentId: true,
+  assignedDepartment: { select: { id: true, name: true } },
+  createdAt: true,
+} satisfies Prisma.UserSelect;
 
 export function resolveCareerHistory(user: {
   position?: string;
@@ -22,46 +53,17 @@ export function resolveCareerHistory(user: {
     user.role === Role.ADMIN ||
     user.role === 'ADMIN';
 
-  // 1. Executive Board members (CEO, COO, CMO)
   if (isExBo) {
-    return [
-      `Trainee of Brand Strategy`,
-      `Junior Consultant of Brand Strategy`,
-      `Head of Brand Strategy`,
-      pos.toUpperCase() || 'Executive Board',
-    ];
+    return [`Trainee of Brand Strategy`, `Junior Consultant of Brand Strategy`, `Head of Brand Strategy`, pos.toUpperCase() || 'Executive Board'];
   }
-
-  // 2. Trainee -> 1 dot
-  if (lowerPos === 'trainee') {
-    return [`Trainee of ${dept}`];
-  }
-
-  // 3. Junior Consultant -> 2 dots
-  if (lowerPos === 'junior consultant') {
-    return [`Trainee of ${dept}`, `Junior Consultant of ${dept}`];
-  }
-
-  // 4. Senior Consultant -> 3 dots
+  if (lowerPos === 'trainee') return [`Trainee of ${dept}`];
+  if (lowerPos === 'junior consultant') return [`Trainee of ${dept}`, `Junior Consultant of ${dept}`];
   if (lowerPos === 'senior consultant') {
-    return [
-      `Trainee of ${dept}`,
-      `Junior Consultant of ${dept}`,
-      `Senior Consultant of ${dept}`,
-    ];
+    return [`Trainee of ${dept}`, `Junior Consultant of ${dept}`, `Senior Consultant of ${dept}`];
   }
-
-  // 5. Manager (2nd highest position in department) -> 4 dots
   if (lowerPos === 'manager') {
-    return [
-      `Trainee of ${dept}`,
-      `Junior Consultant of ${dept}`,
-      `Senior Consultant of ${dept}`,
-      `Manager of ${dept}`,
-    ];
+    return [`Trainee of ${dept}`, `Junior Consultant of ${dept}`, `Senior Consultant of ${dept}`, `Manager of ${dept}`];
   }
-
-  // 6. Head (Highest position in department) -> 5 dots
   if (lowerPos === 'head' || user.role === Role.DIRECTOR || user.role === 'DIRECTOR') {
     return [
       `Trainee of ${dept}`,
@@ -71,93 +73,50 @@ export function resolveCareerHistory(user: {
       `Head of ${dept}`,
     ];
   }
-
   return [`${pos || 'Membro'} of ${dept}`];
 }
+
+const toPublicMember = (u: Prisma.UserGetPayload<{ include: typeof departmentsInclude }>) => ({
+  id: u.id,
+  email: u.email,
+  fullName: u.fullName,
+  role: u.role,
+  position: u.position,
+  careerHistory: resolveCareerHistory(u),
+  taskgroups: u.taskgroups,
+  department: u.department,
+  assignedDepartment: u.assignedDepartment,
+  assignedDepartmentId: u.assignedDepartmentId,
+  mustChangePassword: u.mustChangePassword,
+  avatarUrl: u.avatarUrl,
+  isActive: u.isActive,
+  createdAt: u.createdAt,
+});
 
 export class UserService {
   static async getAllUsers() {
     const users = await prisma.user.findMany({
-      select: {
-        id: true,
-        email: true,
-        fullName: true,
-        role: true,
-        position: true,
-        careerHistory: true,
-        taskgroups: true,
-        isActive: true,
-        departmentId: true,
-        department: {
-          select: {
-            id: true,
-            name: true,
-          },
-        },
-        assignedDepartmentId: true,
-        assignedDepartment: {
-          select: {
-            id: true,
-            name: true,
-          },
-        },
-        createdAt: true,
-      },
+      select: memberSelect,
       orderBy: [{ isActive: 'desc' }, { fullName: 'asc' }],
     });
-
-    return users.map((u) => ({
+    return users.map(({ passwordChangedAt, ...u }) => ({
       ...u,
       careerHistory: resolveCareerHistory(u),
+      // true enquanto o membro ainda não usou o link de ativação
+      pendingActivation: !passwordChangedAt && !u.mustChangePassword,
     }));
   }
 
   static async getUserById(userId: string) {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: {
-        id: true,
-        email: true,
-        fullName: true,
-        role: true,
-        position: true,
-        careerHistory: true,
-        taskgroups: true,
-        isActive: true,
-        departmentId: true,
-        department: {
-          select: {
-            id: true,
-            name: true,
-          },
-        },
-        assignedDepartmentId: true,
-        assignedDepartment: {
-          select: {
-            id: true,
-            name: true,
-          },
-        },
-        createdAt: true,
-      },
-    });
-
-    if (!user) {
-      const error: any = new Error('Membro não encontrado');
-      error.statusCode = 404;
-      error.code = 'NOT_FOUND';
-      throw error;
-    }
-
-    return {
-      ...user,
-      careerHistory: resolveCareerHistory(user),
-    };
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: memberSelect });
+    if (!user) throw httpError(404, 'NOT_FOUND', 'Membro não encontrado');
+    const { passwordChangedAt, ...rest } = user;
+    return { ...rest, careerHistory: resolveCareerHistory(user), pendingActivation: !passwordChangedAt && !user.mustChangePassword };
   }
 
   static async createUser(data: {
+    actorId: string;
     email: string;
-    passwordPlain: string;
     fullName: string;
     departmentId: string;
     assignedDepartmentId?: string | null;
@@ -170,66 +129,29 @@ export class UserService {
   }) {
     const normalizedEmail = data.email.trim().toLowerCase();
 
-    const existing = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
+    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+    if (existing) throw httpError(409, 'USER_EXISTS', 'Já existe um membro registado com este email.');
 
-    if (existing) {
-      const error: any = new Error('Já existe um membro registado com este email institucional.');
-      error.statusCode = 409;
-      error.code = 'USER_EXISTS';
-      throw error;
-    }
-
-    const dept = await prisma.department.findUnique({
-      where: { id: data.departmentId },
-    });
-
-    if (!dept) {
-      const error: any = new Error('Departamento selecionado não existe.');
-      error.statusCode = 404;
-      error.code = 'DEPARTMENT_NOT_FOUND';
-      throw error;
-    }
+    const dept = await prisma.department.findUnique({ where: { id: data.departmentId } });
+    if (!dept) throw httpError(404, 'DEPARTMENT_NOT_FOUND', 'Departamento selecionado não existe.');
 
     const isExBoDept = dept.name === 'Executive Board';
-    let assignedRole: Role = data.role || Role.MEMBER;
+    // Executive Board → sempre ADMIN; Heads → DIRECTOR; restantes → MEMBER
+    const assignedRole: Role = isExBoDept ? Role.ADMIN : data.position === 'Head' ? Role.DIRECTOR : Role.MEMBER;
 
-    // Executive Board members are ALWAYS Admins
-    if (isExBoDept) {
-      assignedRole = Role.ADMIN;
-    } else {
-      // Department Heads are DIRECTORS (never ADMIN)
-      if (data.position === 'Head') {
-        assignedRole = Role.DIRECTOR;
-      } else {
-        assignedRole = Role.MEMBER;
-      }
-    }
-
-    // Determine career history
     let computedCareerHistory: string[] = [];
     if (data.careerHistory && data.careerHistory.length > 0) {
       computedCareerHistory = data.careerHistory;
     } else if (isExBoDept) {
-      if (data.previousPositions && data.previousPositions.length > 0) {
-        computedCareerHistory = [...data.previousPositions, data.position];
-      } else {
-        computedCareerHistory = [
-          `Trainee of Brand Strategy`,
-          `Junior Consultant of Brand Strategy`,
-          `Head of Brand Strategy`,
-          data.position,
-        ];
-      }
+      computedCareerHistory =
+        data.previousPositions && data.previousPositions.length > 0
+          ? [...data.previousPositions, data.position]
+          : [`Trainee of Brand Strategy`, `Junior Consultant of Brand Strategy`, `Head of Brand Strategy`, data.position];
     } else if (data.position === 'Head' || assignedRole === Role.DIRECTOR) {
       const headTitle = `Head of ${dept.name}`;
-      if (data.highestPreviousPosition === 'NONE') {
-        computedCareerHistory = [headTitle];
-      } else if (data.highestPreviousPosition === 'TRAINEE') {
-        computedCareerHistory = [`Trainee of ${dept.name}`, headTitle];
-      } else {
-        // Default progression up to Head
+      if (data.highestPreviousPosition === 'NONE') computedCareerHistory = [headTitle];
+      else if (data.highestPreviousPosition === 'TRAINEE') computedCareerHistory = [`Trainee of ${dept.name}`, headTitle];
+      else {
         computedCareerHistory = [
           `Trainee of ${dept.name}`,
           `Junior Consultant of ${dept.name}`,
@@ -239,7 +161,6 @@ export class UserService {
         ];
       }
     } else {
-      // Standard department progression
       const posLower = data.position.toLowerCase();
       if (posLower === 'manager') {
         computedCareerHistory = [
@@ -249,16 +170,9 @@ export class UserService {
           `Manager of ${dept.name}`,
         ];
       } else if (posLower.includes('senior consultant')) {
-        computedCareerHistory = [
-          `Trainee of ${dept.name}`,
-          `Junior Consultant of ${dept.name}`,
-          `Senior Consultant of ${dept.name}`,
-        ];
+        computedCareerHistory = [`Trainee of ${dept.name}`, `Junior Consultant of ${dept.name}`, `Senior Consultant of ${dept.name}`];
       } else if (posLower.includes('junior consultant')) {
-        computedCareerHistory = [
-          `Trainee of ${dept.name}`,
-          `Junior Consultant of ${dept.name}`,
-        ];
+        computedCareerHistory = [`Trainee of ${dept.name}`, `Junior Consultant of ${dept.name}`];
       } else if (posLower.includes('trainee')) {
         computedCareerHistory = [`Trainee of ${dept.name}`];
       } else {
@@ -266,12 +180,10 @@ export class UserService {
       }
     }
 
-    const passwordHash = await bcrypt.hash(data.passwordPlain, 10);
-
     const newUser = await prisma.user.create({
       data: {
         email: normalizedEmail,
-        passwordHash,
+        passwordHash: await unusablePasswordHash(),
         fullName: data.fullName.trim(),
         departmentId: data.departmentId,
         assignedDepartmentId: data.assignedDepartmentId || null,
@@ -280,18 +192,11 @@ export class UserService {
         taskgroups: data.taskgroups || [],
         careerHistory: computedCareerHistory,
         isActive: true,
+        mustChangePassword: false,
       },
-      include: {
-        department: {
-          select: { id: true, name: true },
-        },
-        assignedDepartment: {
-          select: { id: true, name: true },
-        },
-      },
+      include: departmentsInclude,
     });
 
-    // Create a welcoming timeline event under the initial role
     await prisma.timelineEvent.create({
       data: {
         userId: newUser.id,
@@ -303,30 +208,27 @@ export class UserService {
       },
     });
 
-    // Envio assíncrono do email de boas-vindas com dados de acesso
-    EmailService.sendWelcomeEmail({
+    // Link de ativação de uso único (o membro escolhe a própria palavra-passe)
+    const activation = await PasswordTokenService.create(newUser.id, 'ACTIVATION');
+    const emailSent = await EmailService.sendActivationEmail({
       to: newUser.email,
       fullName: newUser.fullName,
-      tempPassword: data.passwordPlain,
       departmentName: newUser.department.name,
       position: newUser.position,
-    }).catch((err) => {
-      console.error('[UserService] Falha ao despachar email de boas-vindas:', err);
+      activationUrl: activation.url,
+    });
+    await AuditService.log({
+      actorId: data.actorId,
+      action: 'USER_CREATED',
+      entityType: 'User',
+      entityId: newUser.id,
+      details: { email: newUser.email, role: newUser.role, position: newUser.position, department: newUser.department.name },
     });
 
     return {
-      id: newUser.id,
-      email: newUser.email,
-      fullName: newUser.fullName,
-      role: newUser.role,
-      position: newUser.position,
-      careerHistory: computedCareerHistory,
-      taskgroups: newUser.taskgroups,
-      department: newUser.department,
-      assignedDepartment: newUser.assignedDepartment,
-      assignedDepartmentId: newUser.assignedDepartmentId,
-      isActive: newUser.isActive,
-      createdAt: newUser.createdAt,
+      ...toPublicMember(newUser),
+      // Se o email não puder ser enviado (SMTP não configurado), o admin recebe o link para o partilhar em mão
+      activation: { emailSent, url: emailSent ? null : activation.url, expiresAt: activation.expiresAt },
     };
   }
 
@@ -341,212 +243,268 @@ export class UserService {
       taskgroups?: string[];
       careerHistory?: string[];
       isActive?: boolean;
-    }
+    },
+    actorId: string
   ) {
     const user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user) {
-      const error: any = new Error('Membro não encontrado.');
-      error.statusCode = 404;
-      error.code = 'NOT_FOUND';
-      throw error;
+    if (!user) throw httpError(404, 'NOT_FOUND', 'Membro não encontrado.');
+
+    if (userId === actorId && (data.isActive === false || (data.role && data.role !== user.role))) {
+      throw httpError(400, 'CANNOT_MODIFY_SELF', 'Não podes desativar nem alterar o teu próprio perfil de acesso.');
     }
 
     if (data.departmentId) {
       const dept = await prisma.department.findUnique({ where: { id: data.departmentId } });
-      if (!dept) {
-        const error: any = new Error('Departamento inválido.');
-        error.statusCode = 404;
-        error.code = 'DEPARTMENT_NOT_FOUND';
-        throw error;
-      }
+      if (!dept) throw httpError(404, 'DEPARTMENT_NOT_FOUND', 'Departamento inválido.');
     }
+
+    // Desativar ou mudar o perfil de acesso termina as sessões abertas do membro
+    const revokeSessions = data.isActive === false || (data.role !== undefined && data.role !== user.role);
 
     const updated = await prisma.user.update({
       where: { id: userId },
       data: {
         ...(data.fullName ? { fullName: data.fullName.trim() } : {}),
         ...(data.departmentId ? { departmentId: data.departmentId } : {}),
-        ...(data.assignedDepartmentId !== undefined
-          ? { assignedDepartmentId: data.assignedDepartmentId }
-          : {}),
+        ...(data.assignedDepartmentId !== undefined ? { assignedDepartmentId: data.assignedDepartmentId } : {}),
         ...(data.position ? { position: data.position } : {}),
         ...(data.role ? { role: data.role } : {}),
         ...(data.taskgroups !== undefined ? { taskgroups: data.taskgroups } : {}),
         ...(data.careerHistory !== undefined ? { careerHistory: data.careerHistory } : {}),
         ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
+        ...(revokeSessions ? { tokenVersion: { increment: 1 } } : {}),
       },
-      include: {
-        department: {
-          select: { id: true, name: true },
-        },
-        assignedDepartment: {
-          select: { id: true, name: true },
-        },
-      },
+      include: departmentsInclude,
     });
 
-    return {
-      id: updated.id,
-      email: updated.email,
-      fullName: updated.fullName,
-      role: updated.role,
-      position: updated.position,
-      careerHistory: resolveCareerHistory(updated),
-      taskgroups: updated.taskgroups,
-      department: updated.department,
-      assignedDepartment: updated.assignedDepartment,
-      assignedDepartmentId: updated.assignedDepartmentId,
-      isActive: updated.isActive,
-      createdAt: updated.createdAt,
-    };
+    await AuditService.log({ actorId, action: 'USER_UPDATED', entityType: 'User', entityId: userId, details: { changes: data } });
+    return toPublicMember(updated);
   }
 
-  static async updateUserPassword(userId: string, newPasswordPlain: string) {
-    const user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user) {
-      const error: any = new Error('Membro não encontrado.');
-      error.statusCode = 404;
-      error.code = 'NOT_FOUND';
-      throw error;
-    }
+  /**
+   * Redefinição pedida por um admin: a password atual deixa de funcionar, as sessões são terminadas
+   * e o membro recebe um link para escolher uma nova. Nunca enviamos passwords por email.
+   */
+  static async sendPasswordReset(userId: string, actorId: string) {
+    const user = await prisma.user.findUnique({ where: { id: userId }, include: { department: true } });
+    if (!user) throw httpError(404, 'NOT_FOUND', 'Membro não encontrado.');
+    if (!user.isActive) throw httpError(400, 'USER_INACTIVE', 'O membro está desativado.');
 
-    const passwordHash = await bcrypt.hash(newPasswordPlain, 10);
-
+    // Conta nunca ativada → reenvia link de ativação (72h); caso contrário link de reset (1h)
+    const neverActivated = !user.passwordChangedAt;
     await prisma.user.update({
       where: { id: userId },
       data: {
-        passwordHash,
-        mustChangePassword: true,
+        passwordHash: await unusablePasswordHash(),
+        mustChangePassword: false,
+        tokenVersion: { increment: 1 },
+        failedLoginAttempts: 0,
+        lockedUntil: null,
       },
     });
 
-    // Envio assíncrono do email de notificação com a nova palavra-passe
-    EmailService.sendPasswordResetEmail({
-      to: user.email,
-      fullName: user.fullName,
-      newPassword: newPasswordPlain,
-    }).catch((err) => {
-      console.error('[UserService] Falha ao despachar email de reset de password:', err);
+    const link = await PasswordTokenService.create(userId, neverActivated ? 'ACTIVATION' : 'RESET');
+    const emailSent = neverActivated
+      ? await EmailService.sendActivationEmail({
+          to: user.email,
+          fullName: user.fullName,
+          departmentName: user.department.name,
+          position: user.position,
+          activationUrl: link.url,
+        })
+      : await EmailService.sendPasswordResetEmail({
+          to: user.email,
+          fullName: user.fullName,
+          resetUrl: link.url,
+          requestedByAdmin: true,
+        });
+
+    await AuditService.log({
+      actorId,
+      action: neverActivated ? 'USER_ACTIVATION_RESENT' : 'USER_PASSWORD_RESET_BY_ADMIN',
+      entityType: 'User',
+      entityId: userId,
     });
 
-    return { message: `Palavra-passe do membro ${user.fullName} atualizada com sucesso.` };
+    return {
+      message: emailSent
+        ? `Foi enviado um link para ${user.email} definir uma nova palavra-passe.`
+        : 'O email não pôde ser enviado (SMTP não configurado). Partilha o link abaixo diretamente com o membro.',
+      emailSent,
+      url: emailSent ? null : link.url,
+      expiresAt: link.expiresAt,
+    };
   }
 
   static async updateAvatar(userId: string, avatarUrl: string) {
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user || !user.isActive) {
-      const error: any = new Error('Membro não encontrado.');
-      error.statusCode = 404;
-      error.code = 'NOT_FOUND';
-      throw error;
+      deleteUploadedFile(avatarUrl);
+      throw httpError(404, 'NOT_FOUND', 'Membro não encontrado.');
     }
+    if (user.avatarUrl && user.avatarUrl !== avatarUrl) deleteUploadedFile(user.avatarUrl);
 
     const updated = await prisma.user.update({
       where: { id: userId },
       data: { avatarUrl },
-      include: {
-        department: { select: { id: true, name: true } },
-        assignedDepartment: { select: { id: true, name: true } },
-      },
+      include: departmentsInclude,
     });
-
-    return {
-      id: updated.id,
-      email: updated.email,
-      fullName: updated.fullName,
-      role: updated.role,
-      position: updated.position,
-      careerHistory: resolveCareerHistory(updated),
-      taskgroups: updated.taskgroups,
-      department: updated.department,
-      assignedDepartment: updated.assignedDepartment,
-      assignedDepartmentId: updated.assignedDepartmentId,
-      mustChangePassword: updated.mustChangePassword,
-      avatarUrl: updated.avatarUrl,
-      isActive: updated.isActive,
-      createdAt: updated.createdAt,
-    };
+    return toPublicMember(updated);
   }
 
-  static async deleteUser(userId: string) {
-    const user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user) {
-      const error: any = new Error('Membro não encontrado.');
-      error.statusCode = 404;
-      error.code = 'NOT_FOUND';
-      throw error;
-    }
+  /**
+   * Apaga o membro e TODOS os seus dados pessoais (RGPD: direito ao apagamento),
+   * incluindo os ficheiros em disco (relatórios SAD, faturas, comprovativos, avatar).
+   * Para quem sai da YME mas cujos registos ainda são precisos, usar "desativar".
+   */
+  static async deleteUser(userId: string, actorId: string) {
+    if (userId === actorId) throw httpError(400, 'CANNOT_DELETE_SELF', 'Não podes apagar a tua própria conta.');
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        evaluations: { select: { reportPdfUrl: true } },
+        reimbursementRequests: { select: { receiptUrl: true, refundProofUrl: true } },
+      },
+    });
+    if (!user) throw httpError(404, 'NOT_FOUND', 'Membro não encontrado.');
 
-    await prisma.user.delete({ where: { id: userId } });
-    return { message: `Membro ${user.fullName} excluído com sucesso.` };
+    const files = [
+      user.avatarUrl,
+      ...user.evaluations.map((e) => e.reportPdfUrl),
+      ...user.reimbursementRequests.flatMap((r) => [r.receiptUrl, r.refundProofUrl]),
+    ];
+
+    await prisma.$transaction(async (tx) => {
+      // Pedidos revistos por este membro ficam sem revisor (não apagamos dados de outros membros)
+      await tx.walletRequest.updateMany({ where: { reviewedById: userId }, data: { reviewedById: null } });
+      await tx.reimbursementRequest.updateMany({ where: { reviewedById: userId }, data: { reviewedById: null } });
+      await tx.user.delete({ where: { id: userId } });
+    });
+    files.forEach((f) => deleteUploadedFile(f));
+
+    await AuditService.log({
+      actorId,
+      action: 'USER_DELETED',
+      entityType: 'User',
+      entityId: userId,
+      details: { fullName: user.fullName, filesRemoved: files.filter(Boolean).length },
+    });
+    return { message: `Membro ${user.fullName} e todos os seus dados foram apagados.` };
+  }
+
+  /** RGPD: direito de acesso / portabilidade. Devolve todos os dados pessoais do membro em JSON. */
+  static async exportMyData(userId: string) {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        role: true,
+        position: true,
+        careerHistory: true,
+        taskgroups: true,
+        avatarUrl: true,
+        isActive: true,
+        createdAt: true,
+        passwordChangedAt: true,
+        department: { select: { name: true } },
+        assignedDepartment: { select: { name: true } },
+        evaluations: { select: { term: true, score: true, feedbackNotes: true, reportPdfUrl: true, createdAt: true } },
+        transactions: { select: { amount: true, type: true, description: true, createdAt: true } },
+        walletRequests: {
+          select: { amount: true, justification: true, status: true, rejectionReason: true, createdAt: true, reviewedAt: true },
+        },
+        reimbursementRequests: {
+          select: {
+            amount: true,
+            justification: true,
+            status: true,
+            rejectionReason: true,
+            receiptUrl: true,
+            refundProofUrl: true,
+            createdAt: true,
+          },
+        },
+        timeline: { select: { title: true, category: true, description: true, roleStep: true, eventDate: true } },
+        supportTickets: {
+          select: {
+            subject: true,
+            category: true,
+            status: true,
+            createdAt: true,
+            messages: { select: { content: true, createdAt: true, senderId: true } },
+          },
+        },
+        eventRsvps: { select: { status: true, event: { select: { title: true, startTime: true } } } },
+        pushSubscriptions: { select: { userAgent: true, createdAt: true } },
+      },
+    });
+    if (!user) throw httpError(404, 'NOT_FOUND', 'Membro não encontrado.');
+    return { exportedAt: new Date().toISOString(), data: user };
+  }
+
+  /** Contactos úteis visíveis para todos os membros: Executive Board, RH e Legal & Finance (Heads e Managers). */
+  static async getContacts() {
+    const users = await prisma.user.findMany({
+      where: {
+        isActive: true,
+        OR: [
+          { department: { name: 'Executive Board' } },
+          { department: { name: { in: ['Human Resources', 'Legal & Finance'] } }, position: { in: ['Head', 'Manager'] } },
+        ],
+      },
+      select: { id: true, fullName: true, email: true, position: true, avatarUrl: true, department: { select: { name: true } } },
+      orderBy: { fullName: 'asc' },
+    });
+    const byDept = (name: string) => users.filter((u) => u.department.name === name);
+    return [
+      { key: 'executive', title: 'Executive Board', description: 'Dúvidas gerais e decisões da Direção', members: byDept('Executive Board') },
+      { key: 'hr', title: 'Recursos Humanos', description: 'Avaliações SAD, integração e bem-estar', members: byDept('Human Resources') },
+      { key: 'legal', title: 'Legal & Finance', description: 'Saldo da carteira, reembolsos e pagamentos', members: byDept('Legal & Finance') },
+    ];
   }
 
   static async getDepartments() {
-    return prisma.department.findMany({
-      orderBy: { name: 'asc' },
-    });
+    return prisma.department.findMany({ orderBy: { name: 'asc' } });
   }
 
   static async getDashboardSummary(userId: string) {
-    // 1. Current Balance
-    const transactions = await prisma.walletTransaction.findMany({
-      where: { userId },
-      select: { amount: true },
-    });
-    const currentBalance = transactions.reduce((acc, curr) => acc + Number(curr.amount), 0);
+    const [balanceAgg, pendingAgg, sadEvaluations, nextEvent, totalMilestones] = await Promise.all([
+      prisma.walletTransaction.aggregate({ where: { userId }, _sum: { amount: true } }),
+      prisma.walletRequest.aggregate({ where: { userId, status: 'PENDING' }, _sum: { amount: true } }),
+      prisma.evaluationSAD.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, term: true, score: true, reportPdfUrl: true },
+      }),
+      prisma.calendarEvent.findFirst({ where: { endTime: { gte: new Date() } }, orderBy: { startTime: 'asc' } }),
+      prisma.timelineEvent.count({ where: { userId } }),
+    ]);
 
-    // 2. SAD Evaluations average and latest
-    const sadEvaluations = await prisma.evaluationSAD.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        term: true,
-        score: true,
-        reportPdfUrl: true,
-      },
-    });
-
+    const balance = Math.round(Number(balanceAgg._sum.amount ?? 0) * 100) / 100;
+    const pendingAmount = Math.round(Number(pendingAgg._sum.amount ?? 0) * 100) / 100;
     const totalSadCount = sadEvaluations.length;
     const sadAverage =
       totalSadCount > 0
-        ? Number(
-            (
-              sadEvaluations.reduce((acc, curr) => acc + Number(curr.score), 0) /
-              totalSadCount
-            ).toFixed(2)
-          )
+        ? Number((sadEvaluations.reduce((acc, curr) => acc + Number(curr.score), 0) / totalSadCount).toFixed(2))
         : null;
-
-    const latestSad =
-      totalSadCount > 0
-        ? {
-            id: sadEvaluations[0].id,
-            term: sadEvaluations[0].term,
-            score: Number(sadEvaluations[0].score),
-            reportPdfUrl: sadEvaluations[0].reportPdfUrl,
-          }
-        : null;
-
-    // 3. Next Upcoming Event (now onwards)
-    const now = new Date();
-    const nextEvent = await prisma.calendarEvent.findFirst({
-      where: {
-        endTime: { gte: now },
-      },
-      orderBy: { startTime: 'asc' },
-    });
-
-    // 4. Milestone count
-    const totalMilestones = await prisma.timelineEvent.count({
-      where: { userId },
-    });
 
     return {
-      balance: Number(currentBalance.toFixed(2)),
+      balance,
+      pendingAmount,
+      availableBalance: Math.round((balance - pendingAmount) * 100) / 100,
       sadAverage,
       totalSadCount,
-      latestSad,
+      latestSad:
+        totalSadCount > 0
+          ? {
+              id: sadEvaluations[0].id,
+              term: sadEvaluations[0].term,
+              score: Number(sadEvaluations[0].score),
+              reportPdfUrl: sadEvaluations[0].reportPdfUrl,
+            }
+          : null,
       nextEvent: nextEvent
         ? {
             id: nextEvent.id,

@@ -6,10 +6,7 @@ import {
   requireWalletPermission,
   requireWalletReviewPermission,
 } from '../middlewares/auth';
-import {
-  uploadReimbursementReceipt,
-  uploadRefundProof,
-} from '../middlewares/upload';
+import { uploadReimbursementReceipt, uploadRefundProof, verifyUploadedFile } from '../middlewares/upload';
 import { Role } from '@prisma/client';
 
 const router = Router();
@@ -33,6 +30,7 @@ router.post(
   '/reimbursement',
   authenticate,
   uploadReimbursementReceipt.single('receipt'),
+  verifyUploadedFile('pdfOrImage'),
   WalletController.createReimbursement
 );
 router.get('/my-reimbursements', authenticate, WalletController.getMyReimbursements);
@@ -55,6 +53,7 @@ router.post(
   authenticate,
   requireRole(Role.ADMIN),
   uploadRefundProof.single('proof'),
+  verifyUploadedFile('pdfOrImage'),
   WalletController.approveReimbursement
 );
 router.post(

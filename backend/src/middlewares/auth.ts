@@ -6,8 +6,8 @@ import { prisma } from '../config/prisma';
 
 export interface JwtPayload {
   userId: string;
-  email: string;
   role: Role;
+  tv?: number;
 }
 
 export const authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -16,8 +16,6 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
 
     if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
       token = req.headers.authorization.split(' ')[1];
-    } else if (req.cookies && req.cookies.accessToken) {
-      token = req.cookies.accessToken;
     }
 
     if (!token) {
@@ -56,10 +54,13 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
         position: true,
         taskgroups: true,
         isActive: true,
+        tokenVersion: true,
+        mustChangePassword: true,
       },
     });
 
-    if (!user || !user.isActive) {
+    // tokenVersion: um logout global, reset de password ou desativação invalida tokens já emitidos
+    if (!user || !user.isActive || (decoded.tv ?? 0) !== user.tokenVersion) {
       res.status(401).json({
         error: {
           code: 'UNAUTHORIZED',
@@ -81,6 +82,17 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
       position: user.position,
       taskgroups: user.taskgroups || [],
     };
+
+    // Contas com password provisória só podem definir a nova password (e consultar o perfil)
+    if (user.mustChangePassword) {
+      const allowed = ['/api/auth/me', '/api/auth/change-first-password', '/api/auth/logout-all'];
+      if (!allowed.includes(req.originalUrl.split('?')[0])) {
+        res.status(403).json({
+          error: { code: 'PASSWORD_CHANGE_REQUIRED', message: 'Tens de definir uma nova palavra-passe antes de continuar.' },
+        });
+        return;
+      }
+    }
     next();
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) {
@@ -201,6 +213,16 @@ export const requireWalletReviewPermission = (req: Request, res: Response, next:
       message: 'Apenas Administradores ou membros de Legal & Finance podem aprovar ou recusar pedidos de utilização de saldo.',
     },
   });
+};
+
+/** Organizadores de eventos (quem pode criar pelo menos uma categoria). */
+export const canCreateAnyCalendarEvent = (user: Request['user']): boolean => {
+  if (!user) return false;
+  return (
+    user.role === 'ADMIN' ||
+    user.departmentName === 'Human Resources' ||
+    Boolean(user.taskgroups?.some((t) => ['CSR', 'PARTNERSHIPS'].includes(t.toUpperCase())))
+  );
 };
 
 /**

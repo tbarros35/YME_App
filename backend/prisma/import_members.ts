@@ -3,13 +3,17 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-const emailServicePath = fs.existsSync(path.resolve(__dirname, '../src/services/email.service.ts'))
-  ? path.resolve(__dirname, '../src/services/email.service.ts')
-  : path.resolve(__dirname, '../dist/services/email.service.js');
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const { EmailService } = require(emailServicePath);
+import { EmailService } from '../src/services/email.service';
+import { PasswordTokenService } from '../src/services/passwordToken.service';
 
 const prisma = new PrismaClient();
+
+/**
+ * Os dados dos membros NUNCA devem estar no repositório (RGPD).
+ * Coloca o ficheiro em backend/private-data/processed_members.json (pasta ignorada pelo git)
+ * ou indica outro caminho com MEMBERS_JSON_PATH.
+ */
+const DATA_PATH = process.env.MEMBERS_JSON_PATH || path.resolve(__dirname, '../private-data/processed_members.json');
 
 interface MemberRecord {
   name: string;
@@ -52,7 +56,7 @@ interface MemberRecord {
 }
 
 export async function importMembers(dryRun = false, filter?: string) {
-  const jsonPath = path.resolve(__dirname, '../scripts/processed_members.json');
+  const jsonPath = DATA_PATH;
   if (!fs.existsSync(jsonPath)) {
     throw new Error(`Ficheiro de dados não encontrado: ${jsonPath}`);
   }
@@ -103,10 +107,8 @@ export async function importMembers(dryRun = false, filter?: string) {
       continue;
     }
 
-    // Generate readable random temp password: Yme2026! + 4 random digits
-    const randomDigits = Math.floor(1000 + Math.random() * 9000);
-    const tempPassword = `Yme2026!${randomDigits}`;
-    const passwordHash = await bcrypt.hash(tempPassword, 10);
+    // Password aleatória que ninguém conhece: a conta só é usada depois de ativada pelo link enviado por email
+    const passwordHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12);
 
     const userRole = m.role === 'DIRECTOR' ? Role.DIRECTOR : Role.MEMBER;
 
@@ -127,7 +129,7 @@ export async function importMembers(dryRun = false, filter?: string) {
           role: userRole,
           taskgroups: m.activeTaskgroups,
           careerHistory: m.careerHistory,
-          mustChangePassword: true,
+          mustChangePassword: false,
           isActive: true,
         },
       });
@@ -188,14 +190,15 @@ export async function importMembers(dryRun = false, filter?: string) {
         }
       }
 
-      // 6. Send Welcome Email with temporary password
+      // 6. Link de ativação de uso único (72h)
       try {
-        const sent = await EmailService.sendWelcomeEmail({
+        const activation = await PasswordTokenService.create(user.id, 'ACTIVATION');
+        const sent = await EmailService.sendActivationEmail({
           to: user.email,
           fullName: user.fullName,
-          tempPassword,
           departmentName: m.department,
           position: m.position,
+          activationUrl: activation.url,
         });
         if (sent) {
           summary.emailsSent++;
@@ -209,7 +212,6 @@ export async function importMembers(dryRun = false, filter?: string) {
 
       summary.created++;
       console.log(`✅ Membro criado com sucesso: ${user.fullName} (${user.email})`);
-      console.log(`🔑 Credenciais geradas -> Email: ${user.email} | Palavra-passe provisória: ${tempPassword}`);
     } catch (err: any) {
       console.error(`❌ Erro ao criar utilizador ${m.name}:`, err);
       summary.errors.push(`${m.name}: ${err.message}`);

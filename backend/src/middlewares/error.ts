@@ -1,69 +1,55 @@
+import fs from 'fs';
 import { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
+import { MulterError } from 'multer';
 import { Prisma } from '@prisma/client';
+import { AppError } from '../lib/errors';
+import { env } from '../config/env';
 
-export const errorHandler = (
-  err: any,
-  _req: Request,
-  res: Response,
-  _next: NextFunction
-): void => {
-  console.error('💥 Unhandled Error:', err);
+const send = (res: Response, status: number, code: string, message: string, extra: Record<string, unknown> = {}) =>
+  res.status(status).json({ error: { code, message, ...extra } });
 
-  // 1. Zod Validation Errors
+export const errorHandler = (err: any, req: Request, res: Response, _next: NextFunction): void => {
+  // Se o pedido falhou depois de um upload, apaga o ficheiro órfão
+  if (req.file?.path) fs.rm(req.file.path, { force: true }, () => undefined);
+
   if (err instanceof ZodError) {
-    res.status(400).json({
-      error: {
-        code: 'VALIDATION_ERROR',
-        message: 'Invalid request data',
-        details: err.errors.map((e) => ({
-          field: e.path.join('.'),
-          message: e.message,
-        })),
-      },
+    send(res, 400, 'VALIDATION_ERROR', err.issues[0]?.message || 'Dados inválidos', {
+      details: err.issues.map((e) => ({ field: e.path.join('.'), message: e.message })),
     });
     return;
   }
 
-  // 2. Prisma Database Errors
+  if (err instanceof MulterError) {
+    const message =
+      err.code === 'LIMIT_FILE_SIZE' ? 'O ficheiro é demasiado grande.' : 'Erro no carregamento do ficheiro.';
+    send(res, 400, err.code, message);
+    return;
+  }
+
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
-    if (err.code === 'P2002') {
-      res.status(409).json({
-        error: {
-          code: 'CONFLICT',
-          message: 'A resource with this unique value already exists',
-        },
-      });
-      return;
+    if (err.code === 'P2002') return void send(res, 409, 'CONFLICT', 'Já existe um registo com esse valor.');
+    if (err.code === 'P2025') return void send(res, 404, 'NOT_FOUND', 'Registo não encontrado.');
+    if (err.code === 'P2034') {
+      return void send(res, 409, 'CONCURRENT_UPDATE', 'Outra operação alterou estes dados ao mesmo tempo. Tenta novamente.');
     }
-    if (err.code === 'P2025') {
-      res.status(404).json({
-        error: {
-          code: 'NOT_FOUND',
-          message: 'Requested record was not found',
-        },
-      });
-      return;
-    }
-    res.status(400).json({
-      error: {
-        code: 'DATABASE_ERROR',
-        message: err.message,
-      },
-    });
-    return;
+    console.error('[DB]', err.code, err.message);
+    // A mensagem do Prisma pode expor nomes de tabelas/colunas: nunca a devolvemos ao cliente
+    return void send(res, 400, 'DATABASE_ERROR', 'Não foi possível concluir a operação.');
   }
 
-  // 3. Custom Application Errors
-  const status = err.statusCode || err.status || 500;
-  const code = err.code || 'INTERNAL_SERVER_ERROR';
-  const message = err.message || 'An unexpected error occurred on the server';
+  if (err?.type === 'entity.parse.failed') return void send(res, 400, 'INVALID_JSON', 'Pedido inválido.');
+  if (err?.type === 'entity.too.large') return void send(res, 413, 'PAYLOAD_TOO_LARGE', 'Pedido demasiado grande.');
 
-  res.status(status).json({
-    error: {
-      code,
-      message,
-      ...(process.env.NODE_ENV === 'development' ? { stack: err.stack } : {}),
-    },
-  });
+  const status: number = err instanceof AppError ? err.statusCode : err?.statusCode || err?.status || 500;
+  if (status >= 500) console.error('💥 Unhandled Error:', err);
+
+  const isClientError = status < 500;
+  send(
+    res,
+    status,
+    isClientError ? err?.code || 'BAD_REQUEST' : 'INTERNAL_SERVER_ERROR',
+    isClientError ? err?.message || 'Pedido inválido.' : 'Ocorreu um erro inesperado. Tenta novamente.',
+    env.NODE_ENV === 'development' && !isClientError ? { stack: err?.stack } : {}
+  );
 };

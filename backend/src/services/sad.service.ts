@@ -1,3 +1,5 @@
+import { AuditService } from './audit.service';
+import { NotificationService } from './notification.service';
 import { prisma } from '../config/prisma';
 import { Prisma } from '@prisma/client';
 
@@ -147,6 +149,19 @@ export class SadService {
         reportPdfUrl: data.reportPdfUrl,
         feedbackNotes: data.feedbackNotes?.trim() || null,
       },
+    });
+
+    await AuditService.log({
+      actorId: creator?.id,
+      action: 'SAD_EVALUATION_CREATED',
+      entityType: 'EvaluationSAD',
+      entityId: evaluation.id,
+      details: { userId: data.userId, term: evaluation.term },
+    });
+    NotificationService.notify([data.userId], {
+      title: '📊 Nova avaliação SAD disponível',
+      body: `O teu relatório SAD de ${evaluation.term} já está na app.`,
+      url: '/sad',
     });
 
     return {

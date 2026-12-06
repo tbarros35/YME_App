@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
+import { apiErrorMessage } from '@/lib/api';
 import { YmeLogo } from '@/components/ui/YmeLogo';
 import { Mail, Lock, ArrowRight, AlertCircle, Eye, EyeOff } from 'lucide-react';
 
@@ -36,17 +37,14 @@ export const Login: React.FC = () => {
       const from = (location.state as any)?.from?.pathname || '/';
       navigate(from, { replace: true });
     } catch (err: any) {
-      const msg =
-        err.response?.data?.error?.message ||
-        'Falha na autenticação. Verifica o email e a palavra-passe.';
-      setErrorMessage(msg);
+      setErrorMessage(apiErrorMessage(err, 'Falha na autenticação. Verifica o email e a palavra-passe.'));
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen w-full flex items-center justify-center p-4 bg-[#fafbfc] text-[#151e33] selection:bg-[#ff63f6] selection:text-[#151e33]">
+    <main className="min-h-screen w-full flex items-center justify-center p-4 bg-[#fafbfc] text-[#151e33] selection:bg-[#ff63f6] selection:text-[#151e33]">
       <div className="w-full max-w-md animate-fade-in">
         {/* Brand Header: Logo on top, "App" underneath in navy #151e33 */}
         <div className="flex flex-col items-center justify-center mb-6 sm:mb-8 select-none group">
@@ -61,18 +59,17 @@ export const Login: React.FC = () => {
           {/* Card Header with trademark vertical pink bar */}
           <div className="flex items-center gap-2.5 mb-1.5">
             <span className="w-[3px] h-[20px] bg-[#ff63f6] rounded-full inline-block shrink-0" />
-            <h2 className="text-xl sm:text-2xl font-bold text-[#151e33] tracking-tight">
+            <h1 className="text-xl sm:text-2xl font-bold text-[#151e33] tracking-tight">
               Entrar na Conta
-            </h2>
+            </h1>
           </div>
           <p className="text-xs sm:text-sm text-[#151e33]/60 mb-6 font-medium">
-            Utiliza o teu email institucional{' '}
-            <span className="text-[#151e33] font-bold">@yme.pt</span>
+            Utiliza o email com que foste registado(a) na YME
           </p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {errorMessage && (
-              <div className="flex items-center gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold animate-fade-in">
+              <div role="alert" className="flex items-center gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold animate-fade-in">
                 <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
                 <span>{errorMessage}</span>
               </div>
@@ -80,15 +77,17 @@ export const Login: React.FC = () => {
 
             {/* Email Input */}
             <div className="space-y-1.5 text-left">
-              <label className="block text-xs font-bold text-[#151e33] uppercase tracking-wider">
-                Email Institucional
+              <label htmlFor="login-email" className="block text-xs font-bold text-[#151e33] uppercase tracking-wider">
+                Email
               </label>
               <div className="relative flex items-center">
                 <div className="absolute left-3.5 flex items-center pointer-events-none text-slate-400">
                   <Mail className="h-4 w-4 text-[#151e33]/60" />
                 </div>
                 <input
+                  id="login-email"
                   type="email"
+                  autoComplete="username"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -100,15 +99,22 @@ export const Login: React.FC = () => {
 
             {/* Password Input with show/hide toggle */}
             <div className="space-y-1.5 text-left">
-              <label className="block text-xs font-bold text-[#151e33] uppercase tracking-wider">
-                Palavra-passe
-              </label>
+              <div className="flex items-center justify-between">
+                <label htmlFor="login-password" className="block text-xs font-bold text-[#151e33] uppercase tracking-wider">
+                  Palavra-passe
+                </label>
+                <Link to="/recuperar-password" className="text-[11px] font-semibold text-[#151e33]/60 hover:text-[#151e33] underline">
+                  Esqueci-me da palavra-passe
+                </Link>
+              </div>
               <div className="relative flex items-center">
                 <div className="absolute left-3.5 flex items-center pointer-events-none text-slate-400">
                   <Lock className="h-4 w-4 text-[#151e33]/60" />
                 </div>
                 <input
+                  id="login-password"
                   type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -119,7 +125,7 @@ export const Login: React.FC = () => {
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   className="absolute right-3.5 flex items-center text-slate-400 hover:text-[#151e33] transition-colors"
-                  title={showPassword ? 'Ocultar palavra-passe' : 'Mostrar palavra-passe'}
+                  aria-label={showPassword ? 'Ocultar palavra-passe' : 'Mostrar palavra-passe'}
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
@@ -146,7 +152,10 @@ export const Login: React.FC = () => {
             </button>
           </form>
         </div>
+        <p className="text-center text-[11px] text-[#151e33]/50 mt-6">
+          <Link to="/privacidade" className="underline hover:text-[#151e33]">Política de privacidade</Link>
+        </p>
       </div>
-    </div>
+    </main>
   );
 };

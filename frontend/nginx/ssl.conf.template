@@ -1,0 +1,18 @@
+# HTTPS entre o Cloudflare e o servidor Oracle (modo "Full (strict)").
+# Certificado: Cloudflare -> SSL/TLS -> Origin Server -> Create Certificate,
+# guardado no servidor em ./certs/origin.pem e ./certs/origin-key.pem.
+server {
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    http2 on;
+    server_name _;
+
+    ssl_certificate     /etc/nginx/certs/origin.pem;
+    ssl_certificate_key /etc/nginx/certs/origin-key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:5m;
+
+    include /etc/nginx/snippets/cloudflare-only.conf;
+    include /etc/nginx/snippets/app-locations.conf;
+}

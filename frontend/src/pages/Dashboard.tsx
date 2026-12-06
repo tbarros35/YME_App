@@ -5,6 +5,7 @@ import { TimelineEvent, CalendarEvent, EvaluationSAD } from '@/types';
 import api from '@/lib/api';
 import { useNavigate } from 'react-router-dom';
 import { SupportModal } from '@/components/support/SupportModal';
+import { ContactsList } from '@/components/support/ContactsList';
 
 export const Dashboard: React.FC = () => {
   const { user } = useAuth();
@@ -44,12 +45,9 @@ export const Dashboard: React.FC = () => {
         }
 
         // 2. Exact Available Wallet Balance
-        const balance =
-          walletRes.data?.balance !== undefined
-            ? Number(walletRes.data.balance)
-            : dashboardRes.data?.balance !== undefined
-            ? Number(dashboardRes.data.balance)
-            : 0;
+        // (saldo menos o valor já reservado em pedidos pendentes)
+        const source = walletRes.data ?? dashboardRes.data;
+        const balance = Number(source?.availableBalance ?? source?.balance ?? 0);
         setWalletBalance(balance);
 
         // 3. Next 3 Scheduled Activities in Calendar (nome da atividade - data - local)
@@ -204,6 +202,9 @@ export const Dashboard: React.FC = () => {
             {/* Card 1: SAD´s */}
             <div
               onClick={() => navigate('/sad')}
+              onKeyDown={(e) => e.key === 'Enter' && navigate('/sad')}
+              role="link"
+              tabIndex={0}
               className="bg-white rounded-[44px] p-8 shadow-[0px_4px_24px_rgba(0,0,0,0.06)] border border-[#151e33]/5 min-h-[220px] flex flex-col justify-between hover:scale-[1.01] hover:shadow-[0px_6px_28px_rgba(0,0,0,0.09)] transition-all cursor-pointer group"
             >
               {/* Title with vertical pink bar */}
@@ -230,6 +231,9 @@ export const Dashboard: React.FC = () => {
             {/* Card 2: Carteira YME */}
             <div
               onClick={() => navigate('/wallet')}
+              onKeyDown={(e) => e.key === 'Enter' && navigate('/wallet')}
+              role="link"
+              tabIndex={0}
               className="bg-white rounded-[44px] p-8 shadow-[0px_4px_24px_rgba(0,0,0,0.06)] border border-[#151e33]/5 min-h-[220px] flex flex-col justify-between hover:scale-[1.01] hover:shadow-[0px_6px_28px_rgba(0,0,0,0.09)] transition-all cursor-pointer group"
             >
               {/* Title with vertical pink bar */}
@@ -262,6 +266,9 @@ export const Dashboard: React.FC = () => {
           {/* Bottom Row: Wide Calendário Card (Próximas 3 Atividades) */}
           <div
             onClick={() => navigate('/calendar')}
+            onKeyDown={(e) => e.key === 'Enter' && navigate('/calendar')}
+            role="link"
+            tabIndex={0}
             className="bg-white rounded-[44px] p-8 shadow-[0px_4px_24px_rgba(0,0,0,0.06)] border border-[#151e33]/5 min-h-[220px] hover:scale-[1.005] hover:shadow-[0px_6px_28px_rgba(0,0,0,0.09)] transition-all cursor-pointer group"
           >
             {/* Title with vertical pink bar */}
@@ -306,7 +313,7 @@ export const Dashboard: React.FC = () => {
               <div className="flex items-center gap-2.5">
                 <span className="w-[3px] h-[18px] bg-[#ff63f6] rounded-full inline-block shrink-0" />
                 <h2 className="text-2xl font-bold text-[#151e33] tracking-tight">
-                  {user?.fullName || 'Tiago Barros'}
+                  {user?.fullName}
                 </h2>
               </div>
               <p className="text-sm font-semibold text-[#151e33] mt-2">
@@ -366,6 +373,7 @@ export const Dashboard: React.FC = () => {
               >
                 Abrir Chat
               </button>
+              <ContactsList />
             </div>
           </div>
         </div>

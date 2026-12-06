@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { AuditLogPanel } from '@/components/backoffice/AuditLogPanel';
 import api from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/Card';
@@ -297,7 +298,6 @@ export const Backoffice: React.FC = () => {
   // ================= Form 1: Create New Member (Admin only) =================
   const [newFullName, setNewFullName] = useState('');
   const [newEmail, setNewEmail] = useState('');
-  const [newPassword, setNewPassword] = useState('password123');
   const [newDepartmentId, setNewDepartmentId] = useState('');
   const [newAssignedDepartmentId, setNewAssignedDepartmentId] = useState('');
   const [newPosition, setNewPosition] = useState<Position>('Junior Consultant');
@@ -344,7 +344,6 @@ export const Backoffice: React.FC = () => {
       const res = await api.post('/users', {
         fullName: newFullName,
         email: newEmail,
-        password: newPassword,
         departmentId: newDepartmentId,
         assignedDepartmentId: isNonLeaderHR ? newAssignedDepartmentId || null : null,
         position: newPosition,
@@ -360,13 +359,15 @@ export const Backoffice: React.FC = () => {
       });
       return res.data;
     },
-    onSuccess: () => {
-      showNotification('Novo membro criado com sucesso na organização!');
+    onSuccess: (data: any) => {
+      showNotification(data?.message || 'Novo membro criado com sucesso.');
+      if (data?.user?.activation?.url) {
+        setShareLink({ name: data.user.fullName, url: data.user.activation.url, expiresAt: data.user.activation.expiresAt, kind: 'activation' });
+      }
       queryClient.invalidateQueries({ queryKey: ['backoffice-users'] });
       setIsCreateUserOpen(false);
       setNewFullName('');
       setNewEmail('');
-      setNewPassword('password123');
       setNewDepartmentId('');
       setNewAssignedDepartmentId('');
       setNewTaskgroups([]);
@@ -469,20 +470,25 @@ export const Backoffice: React.FC = () => {
   });
 
   // ================= Form 3: Reset Password (Admin only) =================
-  const [newResetPassword, setNewResetPassword] = useState('');
+  // O admin nunca escolhe nem vê a palavra-passe: é enviado ao membro um link de uso único.
+  const [shareLink, setShareLink] = useState<{ name: string; url: string; expiresAt: string; kind: 'activation' | 'reset' } | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
 
   const resetPasswordMutation = useMutation({
     mutationFn: async () => {
       if (!passwordResetUser) return;
-      const res = await api.put(`/users/${passwordResetUser.id}/password`, {
-        password: newResetPassword,
-      });
-      return res.data;
+      const res = await api.post(`/users/${passwordResetUser.id}/password-reset`);
+      return res.data as { message: string; emailSent: boolean; url: string | null; expiresAt: string };
     },
-    onSuccess: () => {
-      showNotification(`Palavra-passe de ${passwordResetUser?.fullName} redefinida com sucesso!`);
+    onSuccess: (data) => {
+      if (data) {
+        showNotification(data.message);
+        if (data.url && passwordResetUser) {
+          setShareLink({ name: passwordResetUser.fullName, url: data.url, expiresAt: data.expiresAt, kind: 'reset' });
+        }
+      }
       setPasswordResetUser(null);
-      setNewResetPassword('');
+      queryClient.invalidateQueries({ queryKey: ['backoffice-users'] });
     },
     onError: (err: any) => {
       showNotification(err.response?.data?.error?.message || 'Erro ao redefinir password.', true);
@@ -1208,6 +1214,11 @@ export const Backoffice: React.FC = () => {
                       >
                         {u.isActive !== false ? 'Ativo' : 'Inativo'}
                       </span>
+                      {u.pendingActivation && u.isActive !== false && (
+                        <span className="mt-1 block text-[10px] font-bold text-amber-700" title="O membro ainda não definiu a palavra-passe">
+                          Por ativar
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-right space-x-1.5 whitespace-nowrap">
                       <button
@@ -1221,9 +1232,9 @@ export const Backoffice: React.FC = () => {
                       <button
                         onClick={() => {
                           setPasswordResetUser(u);
-                          setNewResetPassword('');
                         }}
-                        title="Redefinir Palavra-passe"
+                        title={u.pendingActivation ? 'Reenviar link de ativação' : 'Enviar link para redefinir palavra-passe'}
+                        aria-label={u.pendingActivation ? 'Reenviar link de ativação' : 'Enviar link para redefinir palavra-passe'}
                         className="p-2 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 transition-all cursor-pointer"
                       >
                         <KeyRound className="h-3.5 w-3.5" />
@@ -1242,6 +1253,7 @@ export const Backoffice: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {isAdmin && <AuditLogPanel />}
         </div>
       )}
 
@@ -1602,6 +1614,11 @@ export const Backoffice: React.FC = () => {
                                   >
                                     {(req.currentMemberBalance ?? 0).toFixed(2)} €
                                   </span>
+                                  {req.status === 'PENDING' && (req.memberPendingAmount ?? 0) > req.amount && (
+                                    <span className="text-[10px] font-semibold text-amber-700">
+                                      (outros pedidos pendentes: {((req.memberPendingAmount ?? 0) - req.amount).toFixed(2)} €)
+                                    </span>
+                                  )}
                                 </div>
 
                                 {req.status === 'PENDING' && (
@@ -2693,14 +2710,9 @@ export const Backoffice: React.FC = () => {
               required
             />
 
-            <Input
-              label="Palavra-passe Provisória *"
-              type="password"
-              placeholder="••••••••••••"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              required
-            />
+            <p className="text-[11px] leading-relaxed text-[#151e33]/60 self-end pb-2">
+              O membro recebe por email um link (válido 72h) para ativar a conta e escolher a sua palavra-passe.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -3078,35 +3090,19 @@ export const Backoffice: React.FC = () => {
         </form>
       </Dialog>
 
-      {/* ================= MODAL 3: REDEFINIR PASSWORD (ADMIN) ================= */}
+      {/* ================= MODAL 3: LINK DE REDEFINIÇÃO (ADMIN) ================= */}
       <Dialog
         isOpen={!!passwordResetUser}
         onClose={() => setPasswordResetUser(null)}
-        title="Redefinir Palavra-passe"
-        description={`Introduz uma nova palavra-passe para o membro ${passwordResetUser?.fullName} (${passwordResetUser?.email}).`}
+        title={passwordResetUser?.pendingActivation ? 'Reenviar link de ativação' : 'Redefinir palavra-passe'}
+        description={`Vai ser enviado a ${passwordResetUser?.fullName} (${passwordResetUser?.email}) um link de uso único para escolher uma nova palavra-passe.`}
       >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (newResetPassword.length < 6) {
-              showNotification('A palavra-passe deve ter pelo menos 6 caracteres.', true);
-              return;
-            }
-            resetPasswordMutation.mutate();
-          }}
-          className="space-y-4 pt-2"
-        >
-          <Input
-            label="Nova Palavra-passe *"
-            type="password"
-            placeholder="••••••••••••"
-            value={newResetPassword}
-            onChange={(e) => setNewResetPassword(e.target.value)}
-            icon={<Lock className="h-4 w-4" />}
-            required
-          />
-
-          <div className="pt-4 flex items-center justify-end gap-2.5">
+        <div className="space-y-4 pt-2 text-xs text-[#151e33]/70 leading-relaxed">
+          <p>
+            Por segurança, a Direção nunca define nem vê a palavra-passe dos membros. As sessões abertas do membro são terminadas
+            quando ele definir a nova palavra-passe.
+          </p>
+          <div className="pt-2 flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={() => setPasswordResetUser(null)}
@@ -3115,14 +3111,56 @@ export const Backoffice: React.FC = () => {
               Cancelar
             </button>
             <button
-              type="submit"
+              type="button"
+              onClick={() => resetPasswordMutation.mutate()}
               disabled={resetPasswordMutation.isPending}
               className="px-6 py-2.5 rounded-full bg-[#ff63f6] hover:bg-[#e045d6] text-white text-xs font-bold shadow-sm transition-all cursor-pointer disabled:opacity-50"
             >
-              {resetPasswordMutation.isPending ? 'A atualizar...' : 'Atualizar Palavra-passe'}
+              {resetPasswordMutation.isPending ? 'A enviar...' : 'Enviar link'}
             </button>
           </div>
-        </form>
+        </div>
+      </Dialog>
+
+      {/* ================= MODAL 3b: LINK PARA PARTILHAR (quando o email não foi enviado) ================= */}
+      <Dialog
+        isOpen={!!shareLink}
+        onClose={() => {
+          setShareLink(null);
+          setLinkCopied(false);
+        }}
+        title={shareLink?.kind === 'activation' ? 'Link de ativação' : 'Link de redefinição'}
+        description={`O email não foi enviado. Partilha este link apenas com ${shareLink?.name}, por um canal privado.`}
+      >
+        <div className="space-y-3 pt-2">
+          <input
+            readOnly
+            value={shareLink?.url || ''}
+            onFocus={(e) => e.target.select()}
+            aria-label="Link de uso único"
+            className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-[11px] font-mono"
+          />
+          <p className="text-[11px] text-[#151e33]/60">
+            Uso único. Expira em {shareLink ? new Date(shareLink.expiresAt).toLocaleString('pt-PT') : ''}.
+          </p>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={async () => {
+                if (!shareLink) return;
+                try {
+                  await navigator.clipboard.writeText(shareLink.url);
+                  setLinkCopied(true);
+                } catch {
+                  /* o admin pode copiar manualmente */
+                }
+              }}
+              className="px-6 py-2.5 rounded-full bg-[#151e33] hover:bg-[#151e33]/90 text-white text-xs font-bold transition-all cursor-pointer"
+            >
+              {linkCopied ? 'Copiado' : 'Copiar link'}
+            </button>
+          </div>
+        </div>
       </Dialog>
 
       {/* ================= MODAL 4: CONFIRMAR EXCLUSÃO (ADMIN) ================= */}

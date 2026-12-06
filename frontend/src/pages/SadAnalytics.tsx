@@ -59,8 +59,8 @@ export const SadAnalytics: React.FC = () => {
 
   const getPdfUrl = (url: string) => {
     if (!url) return '#';
-    if (url.startsWith('http')) return url;
-    return `http://localhost:3001${url}`;
+    // O servidor devolve um URL relativo e assinado (/uploads/...?exp=&sig=), servido pelo mesmo domínio
+    return url;
   };
 
   return (

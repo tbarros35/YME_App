@@ -1,15 +1,36 @@
 import React, { useEffect, useState } from 'react';
 import { CalendarCategoryBadge } from '@/components/ui/Badge';
 import { Dialog } from '@/components/ui/Dialog';
-import { CalendarEvent } from '@/types';
+import { CalendarEvent, RsvpStatus } from '@/types';
 import { cn } from '@/lib/utils';
-import api from '@/lib/api';
+import api, { apiErrorMessage } from '@/lib/api';
 import {
   MapPin,
   Clock,
   ExternalLink,
   Search,
+  Users,
+  CalendarPlus,
 } from 'lucide-react';
+
+const RSVP_OPTIONS: { value: RsvpStatus; label: string }[] = [
+  { value: 'GOING', label: 'Vou' },
+  { value: 'MAYBE', label: 'Talvez' },
+  { value: 'NOT_GOING', label: 'Não vou' },
+];
+
+/** Link "Adicionar ao Google Calendar" (sem enviar dados a terceiros até o membro clicar). */
+const googleCalendarUrl = (evt: CalendarEvent) => {
+  const fmt = (d: string) => new Date(d).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: evt.title,
+    dates: `${fmt(evt.startTime)}/${fmt(evt.endTime)}`,
+    details: evt.description || '',
+    location: evt.location || '',
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+};
 
 export const Calendar: React.FC = () => {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
@@ -17,6 +38,29 @@ export const Calendar: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [activeModalEvent, setActiveModalEvent] = useState<CalendarEvent | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [rsvpBusy, setRsvpBusy] = useState(false);
+  const [rsvpError, setRsvpError] = useState<string | null>(null);
+
+  const setRsvp = async (evt: CalendarEvent, status: RsvpStatus) => {
+    setRsvpBusy(true);
+    setRsvpError(null);
+    try {
+      await api.put(`/calendar/${evt.id}/rsvp`, { status });
+      const update = (e: CalendarEvent): CalendarEvent => {
+        if (e.id !== evt.id) return e;
+        const counts = { GOING: 0, MAYBE: 0, NOT_GOING: 0, ...(e.rsvpCounts || {}) };
+        if (e.myRsvp) counts[e.myRsvp] = Math.max(0, counts[e.myRsvp] - 1);
+        counts[status] += 1;
+        return { ...e, myRsvp: status, rsvpCounts: counts };
+      };
+      setEvents((prev) => prev.map(update));
+      setActiveModalEvent((prev) => (prev ? update(prev) : prev));
+    } catch (err) {
+      setRsvpError(apiErrorMessage(err, 'Não foi possível guardar a tua resposta.'));
+    } finally {
+      setRsvpBusy(false);
+    }
+  };
 
   useEffect(() => {
     const fetchEvents = async () => {
@@ -66,7 +110,8 @@ export const Calendar: React.FC = () => {
             </h1>
           </div>
           <p className="text-xs sm:text-sm text-[#151e33]/70 font-normal mt-1.5 pl-[15.5px]">
-            Agenda oficial de assembleias, formações, marcos de projetos, iniciativas de RSC, parcerias e team buildings
+            Agenda oficial de assembleias, formações, marcos de projetos, iniciativas de RSC, parcerias e team buildings.
+            Para ver estes eventos no calendário do telemóvel, usa Perfil → Calendário no telemóvel.
           </p>
         </div>
 
@@ -127,6 +172,15 @@ export const Calendar: React.FC = () => {
             <div
               key={evt.id}
               onClick={() => setActiveModalEvent(evt)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setActiveModalEvent(evt);
+                }
+              }}
+              role="button"
+              tabIndex={0}
+              aria-label={`Ver detalhes: ${evt.title}`}
               className="bg-white rounded-[44px] p-7 shadow-[0px_4px_24px_rgba(0,0,0,0.06)] border border-[#151e33]/5 min-h-[250px] flex flex-col justify-between hover:scale-[1.01] hover:shadow-[0px_6px_28px_rgba(0,0,0,0.09)] transition-all cursor-pointer group"
             >
               <div>
@@ -181,6 +235,16 @@ export const Calendar: React.FC = () => {
                   <MapPin className="h-3.5 w-3.5 text-[#ff63f6] shrink-0" />
                   <span className="truncate">{evt.location || 'Sede da YME'}</span>
                 </div>
+
+                {(evt.rsvpCounts?.GOING || evt.myRsvp) && (
+                  <div className="flex items-center gap-2 text-[11px] text-[#151e33]/70">
+                    <Users className="h-3.5 w-3.5 text-[#ff63f6] shrink-0" aria-hidden="true" />
+                    <span>
+                      {evt.rsvpCounts?.GOING || 0} confirmado{(evt.rsvpCounts?.GOING || 0) === 1 ? '' : 's'}
+                      {evt.myRsvp === 'GOING' && ' · incluindo tu'}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           ))}
@@ -191,7 +255,10 @@ export const Calendar: React.FC = () => {
       {activeModalEvent && (
         <Dialog
           isOpen={!!activeModalEvent}
-          onClose={() => setActiveModalEvent(null)}
+          onClose={() => {
+            setActiveModalEvent(null);
+            setRsvpError(null);
+          }}
           title={activeModalEvent.title}
         >
           <div className="space-y-4 py-2 text-xs">
@@ -250,6 +317,46 @@ export const Calendar: React.FC = () => {
                 </a>
               </div>
             </div>
+
+            {new Date(activeModalEvent.endTime) > new Date() && (
+              <div className="p-4 rounded-2xl bg-[#ff63f6]/5 border border-[#ff63f6]/25 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="font-bold text-[#151e33]">Vais participar?</h4>
+                  <span className="text-[11px] text-[#151e33]/60">
+                    {activeModalEvent.rsvpCounts?.GOING || 0} vão · {activeModalEvent.rsvpCounts?.MAYBE || 0} talvez
+                  </span>
+                </div>
+                <div className="flex gap-2" role="group" aria-label="Resposta de presença">
+                  {RSVP_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      disabled={rsvpBusy}
+                      aria-pressed={activeModalEvent.myRsvp === opt.value}
+                      onClick={() => setRsvp(activeModalEvent, opt.value)}
+                      className={cn(
+                        'flex-1 py-2 rounded-full text-xs font-bold border transition-all disabled:opacity-60',
+                        activeModalEvent.myRsvp === opt.value
+                          ? 'bg-[#151e33] text-white border-[#151e33]'
+                          : 'bg-white text-[#151e33] border-[#151e33]/15 hover:border-[#ff63f6]'
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {rsvpError && <p role="alert" className="text-[11px] font-semibold text-rose-600">{rsvpError}</p>}
+                <a
+                  href={googleCalendarUrl(activeModalEvent)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[#151e33] font-bold hover:text-[#ff63f6] pt-1"
+                >
+                  <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Adicionar ao Google Calendar</span>
+                </a>
+              </div>
+            )}
 
             {activeModalEvent.description && (
               <div className="p-4 rounded-2xl bg-[#151e33]/5 border border-[#151e33]/10">

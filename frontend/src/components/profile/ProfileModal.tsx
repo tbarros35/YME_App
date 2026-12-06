@@ -12,10 +12,10 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
-  Info,
 } from 'lucide-react';
 import api from '@/lib/api';
 import { RoleBadge } from '@/components/ui/Badge';
+import { ProfileSettings } from './ProfileSettings';
 
 interface ProfileModalProps {
   isOpen: boolean;
@@ -41,9 +41,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose }) =
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // Validate size (max 10MB)
-    if (file.size > 10 * 1024 * 1024) {
-      setErrorMessage('A imagem deve ter no máximo 10MB.');
+    // Validate size (max 5MB, igual ao servidor)
+    if (file.size > 5 * 1024 * 1024) {
+      setErrorMessage('A imagem deve ter no máximo 5MB.');
       return;
     }
 
@@ -105,10 +105,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose }) =
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#151e33]/60 backdrop-blur-xs animate-in fade-in duration-200"
       role="dialog"
       aria-modal="true"
+      aria-label="Perfil do membro"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-100 overflow-hidden animate-in zoom-in-95 duration-200"
+        className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-100 overflow-y-auto max-h-[92vh] animate-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header Card */}
@@ -124,6 +125,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose }) =
               onClick={onClose}
               className="p-1.5 rounded-full text-white/70 hover:text-white hover:bg-white/10 transition-colors"
               title="Fechar"
+              aria-label="Fechar"
             >
               <X className="w-5 h-5" />
             </button>
@@ -298,13 +300,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ isOpen, onClose }) =
             )}
           </div>
 
-          {/* Institutional Note */}
-          <div className="mt-5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-start gap-2.5 text-[11px] text-[#151e33]/70 leading-relaxed">
-            <Info className="w-4 h-4 text-[#151e33]/50 shrink-0 mt-0.5" />
-            <div>
-              <strong className="text-[#151e33]">Informação:</strong> Por motivos de segurança e integridade institucional, a alteração de dados de registo (cargo, departamento) ou a redefinição da palavra-passe só podem ser realizadas por um administrador.
-            </div>
-          </div>
+          <ProfileSettings onClose={onClose} />
 
           {/* Close button */}
           <div className="mt-6 flex justify-end">

@@ -100,7 +100,7 @@ export const Wallet: React.FC = () => {
       return;
     }
 
-    const availableBalance = summary ? summary.balance : 0;
+    const availableBalance = summary ? summary.availableBalance ?? summary.balance : 0;
     if (parsedAmount > availableBalance) {
       setRequestError(
         `O montante pretendido (${parsedAmount.toFixed(2)} €) não pode exceder o saldo disponível (${availableBalance.toFixed(2)} €).`
@@ -212,7 +212,8 @@ export const Wallet: React.FC = () => {
     }
   };
 
-  const availableBalance = summary ? summary.balance : 0;
+  const availableBalance = summary ? summary.availableBalance ?? summary.balance : 0;
+  const pendingAmount = summary?.pendingAmount ?? 0;
 
   return (
     <div className="space-y-10 pb-16 animate-fade-in max-w-7xl mx-auto">
@@ -242,6 +243,11 @@ export const Wallet: React.FC = () => {
                 />
               )}
             </div>
+            {!isLoading && pendingAmount > 0 && (
+              <p className="mt-2 text-[11px] font-semibold text-white/70">
+                Saldo total {summary?.balance.toFixed(2)} € · {pendingAmount.toFixed(2)} € reservados em pedidos pendentes
+              </p>
+            )}
           </div>
 
           {/* Pink divider and User info */}

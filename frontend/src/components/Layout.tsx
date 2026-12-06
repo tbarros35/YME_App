@@ -1,5 +1,5 @@
 import React from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
@@ -25,6 +25,16 @@ export const Layout: React.FC = () => {
   const navigate = useNavigate();
   const [isSupportOpen, setIsSupportOpen] = React.useState<boolean>(false);
   const [isProfileOpen, setIsProfileOpen] = React.useState<boolean>(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Links vindos de notificações push (ex.: /?support=<ticket>) abrem diretamente o suporte
+  React.useEffect(() => {
+    if (searchParams.has('support')) {
+      setIsSupportOpen(true);
+      searchParams.delete('support');
+      setSearchParams(searchParams, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   // Poll for pending wallet requests if user is Admin or Legal & Finance
   const { data: pendingWalletCount = 0 } = useQuery({
@@ -38,7 +48,9 @@ export const Layout: React.FC = () => {
       }
     },
     enabled: !!user && !!canReviewWalletRequests,
-    refetchInterval: 30000,
+    // As notificações push avisam em tempo real; o polling é só uma rede de segurança
+    refetchInterval: 120000,
+    refetchOnWindowFocus: true,
   });
 
   // Poll for pending reimbursement requests ONLY for Admins
@@ -53,7 +65,8 @@ export const Layout: React.FC = () => {
       }
     },
     enabled: !!user && !!isAdmin,
-    refetchInterval: 30000,
+    refetchInterval: 120000,
+    refetchOnWindowFocus: true,
   });
 
   const totalBackofficePending = pendingWalletCount + (isAdmin ? pendingReimbursementsCount : 0);
@@ -99,15 +112,17 @@ export const Layout: React.FC = () => {
       <header className="sticky top-0 z-40 bg-white border-b border-[#151e33]/10 shadow-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
           {/* Logo YME */}
-          <div
+          <button
+            type="button"
             className="flex items-center gap-3 cursor-pointer group select-none shrink-0"
             onClick={() => navigate('/')}
+            aria-label="YME APP - Menu principal"
           >
             <YmeLogo className="h-10 sm:h-12 w-auto transition-transform duration-200 group-hover:scale-105" />
-          </div>
+          </button>
 
           {/* Desktop Navigation Links with Figma Underline Style */}
-          <nav className="hidden lg:flex items-center gap-8 xl:gap-12">
+          <nav className="hidden lg:flex items-center gap-8 xl:gap-12" aria-label="Navegação principal">
             {navItems.map((item) => (
               <NavLink
                 key={item.to}
@@ -159,10 +174,12 @@ export const Layout: React.FC = () => {
                 </div>
 
                 {/* Avatar with Stitch Indicator */}
-                <div
+                <button
+                  type="button"
                   className="relative cursor-pointer group"
                   onClick={() => setIsProfileOpen(true)}
                   title="Ver Perfil"
+                  aria-label="Abrir o meu perfil"
                 >
                   <div className="h-10 w-10 rounded-full bg-[#151e33] p-0.5 shadow-clean-sm transition-all group-hover:ring-2 group-hover:ring-[#ff63f6] overflow-hidden">
                     {user.avatarUrl ? (
@@ -184,12 +201,13 @@ export const Layout: React.FC = () => {
                     )}
                   </div>
                   <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full bg-[#ff63f6] border-2 border-white shadow-stitch-subtle" />
-                </div>
+                </button>
 
                 {/* Support Center Quick Button */}
                 <button
                   onClick={() => setIsSupportOpen(true)}
                   title="Centro de Apoio & Dúvidas"
+                  aria-label="Centro de apoio"
                   className="p-2 rounded-xl text-[#151e33]/70 hover:text-[#151e33] hover:bg-[#ff63f6]/10 border border-transparent hover:border-[#ff63f6]/30 transition-all group"
                 >
                   <HelpCircle className="h-4 w-4 group-hover:text-[#ff63f6] transition-colors" />
@@ -199,6 +217,7 @@ export const Layout: React.FC = () => {
                 <button
                   onClick={logout}
                   title="Terminar Sessão"
+                  aria-label="Terminar sessão"
                   className="p-2 rounded-xl text-[#151e33]/50 hover:text-[#151e33] hover:bg-[#151e33]/5 border border-transparent hover:border-[#151e33]/15 transition-colors"
                 >
                   <LogOut className="h-4 w-4" />
@@ -230,8 +249,8 @@ export const Layout: React.FC = () => {
       />
 
       {/* Mobile Bottom Navigation Bar */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-50 border-t border-[#151e33]/10 bg-white/95 backdrop-blur-md px-2 py-2 shadow-lg safe-area-bottom">
-        <div className="grid grid-cols-4 sm:grid-cols-5 gap-1">
+      <nav aria-label="Navegação" className="lg:hidden fixed bottom-0 left-0 right-0 z-50 border-t border-[#151e33]/10 bg-white/95 backdrop-blur-md px-2 py-2 shadow-lg safe-area-bottom">
+        <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))` }}>
           {navItems.map((item) => (
             <NavLink
               key={item.to}
@@ -258,7 +277,7 @@ export const Layout: React.FC = () => {
             </NavLink>
           ))}
         </div>
-      </div>
+      </nav>
     </div>
   );
 };

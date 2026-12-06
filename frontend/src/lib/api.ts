@@ -1,100 +1,97 @@
-import axios from 'axios';
+import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
+
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
+
+/**
+ * O access token (15 min) fica APENAS em memória — nunca em localStorage, onde qualquer
+ * script injetado (XSS) o poderia ler. A sessão é mantida pelo cookie httpOnly de refresh,
+ * que o JavaScript não consegue ler; ao abrir a app chamamos /auth/refresh para obter um token novo.
+ */
+let accessToken: string | null = null;
+export const setAccessToken = (token: string | null) => {
+  accessToken = token;
+};
+export const getAccessToken = () => accessToken;
+
+// Limpeza de dados antigos guardados por versões anteriores da app
+try {
+  localStorage.removeItem('yme_access_token');
+  localStorage.removeItem('yme_user');
+} catch {
+  /* modo privado */
+}
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || '/api',
-  withCredentials: true, // Send cookies (refresh token)
-  headers: {
-    'Content-Type': 'application/json',
-  },
+  baseURL: API_BASE,
+  withCredentials: true,
+  headers: { 'Content-Type': 'application/json' },
 });
 
-// Request Interceptor: Attach Access Token
-api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('yme_access_token');
-    if (token && config.headers) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
+api.interceptors.request.use((config) => {
+  if (accessToken && config.headers) config.headers.Authorization = `Bearer ${accessToken}`;
+  return config;
+});
 
-// Response Interceptor: Handle Token Expiration & Silent Refresh
-let isRefreshing = false;
-let failedQueue: Array<{
-  resolve: (value?: unknown) => void;
-  reject: (reason?: any) => void;
-}> = [];
+export const PUBLIC_PATHS = ['/login', '/recuperar-password', '/definir-password', '/privacidade'];
 
-const processQueue = (error: any, token: string | null = null) => {
-  failedQueue.forEach((prom) => {
-    if (error) {
-      prom.reject(error);
-    } else {
-      prom.resolve(token);
-    }
-  });
-  failedQueue = [];
+type SessionListener = (data: { accessToken: string; user: unknown } | null) => void;
+const sessionListeners = new Set<SessionListener>();
+export const onSessionChange = (fn: SessionListener) => {
+  sessionListeners.add(fn);
+  return () => sessionListeners.delete(fn);
+};
+
+let refreshPromise: Promise<string | null> | null = null;
+
+/** Pede um novo access token usando o cookie de refresh. Pedidos simultâneos partilham a mesma chamada. */
+export const refreshSession = (): Promise<string | null> => {
+  if (!refreshPromise) {
+    refreshPromise = axios
+      .post(`${API_BASE}/auth/refresh`, {}, { withCredentials: true })
+      .then(({ data }) => {
+        setAccessToken(data.accessToken);
+        sessionListeners.forEach((fn) => fn({ accessToken: data.accessToken, user: data.user }));
+        return data.accessToken as string;
+      })
+      .catch(() => {
+        setAccessToken(null);
+        sessionListeners.forEach((fn) => fn(null));
+        return null;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
 };
 
 api.interceptors.response.use(
   (response) => response,
-  async (error) => {
-    const originalRequest = error.config;
+  async (error: AxiosError<any>) => {
+    const original = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
+    const url = original?.url || '';
+    const isAuthCall = /\/auth\/(login|refresh|forgot-password|password-token)/.test(url);
 
-    // If 401 and not already retried and not a login/refresh request
-    if (
-      error.response?.status === 401 &&
-      !originalRequest._retry &&
-      !originalRequest.url?.includes('/auth/login') &&
-      !originalRequest.url?.includes('/auth/refresh')
-    ) {
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          failedQueue.push({ resolve, reject });
-        })
-          .then((token) => {
-            originalRequest.headers.Authorization = `Bearer ${token}`;
-            return api(originalRequest);
-          })
-          .catch((err) => Promise.reject(err));
+    if (error.response?.status === 401 && original && !original._retry && !isAuthCall) {
+      original._retry = true;
+      const token = await refreshSession();
+      if (token) {
+        original.headers.Authorization = `Bearer ${token}`;
+        return api(original);
       }
-
-      originalRequest._retry = true;
-      isRefreshing = true;
-
-      try {
-        const { data } = await axios.post(
-          `${import.meta.env.VITE_API_URL || '/api'}/auth/refresh`,
-          {},
-          { withCredentials: true }
-        );
-
-        const newAccessToken = data.accessToken;
-        localStorage.setItem('yme_access_token', newAccessToken);
-
-        api.defaults.headers.common.Authorization = `Bearer ${newAccessToken}`;
-        processQueue(null, newAccessToken);
-
-        originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
-        return api(originalRequest);
-      } catch (refreshError) {
-        processQueue(refreshError, null);
-        localStorage.removeItem('yme_access_token');
-        localStorage.removeItem('yme_user');
-        // Do not force redirect if already on login page
-        if (!window.location.pathname.includes('/login')) {
-          window.location.href = '/login';
-        }
-        return Promise.reject(refreshError);
-      } finally {
-        isRefreshing = false;
+      if (!PUBLIC_PATHS.some((p) => window.location.pathname.startsWith(p))) {
+        window.location.href = '/login';
       }
     }
-
     return Promise.reject(error);
   }
 );
+
+/** Mensagem de erro amigável a partir de uma resposta da API. */
+export const apiErrorMessage = (err: unknown, fallback = 'Ocorreu um erro. Tenta novamente.') => {
+  const e = err as AxiosError<any>;
+  if (!e?.response) return 'Sem ligação à internet ou servidor indisponível.';
+  return e.response.data?.error?.message || fallback;
+};
 
 export default api;

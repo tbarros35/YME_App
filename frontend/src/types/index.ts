@@ -70,6 +70,8 @@ export interface User {
   careerHistory?: string[];
   taskgroups?: Taskgroup[];
   mustChangePassword?: boolean;
+  /** Conta criada mas o membro ainda não definiu palavra-passe (só no backoffice). */
+  pendingActivation?: boolean;
   avatarUrl?: string | null;
   isActive?: boolean;
   createdAt?: string;
@@ -151,10 +153,16 @@ export interface WalletRequest {
     };
   };
   currentMemberBalance?: number;
+  /** Soma dos pedidos pendentes do membro (para o revisor ver o saldo disponível real). */
+  memberPendingAmount?: number;
 }
 
 export interface WalletSummary {
   balance: number;
+  /** Valor reservado por pedidos ainda pendentes. */
+  pendingAmount?: number;
+  /** balance - pendingAmount: o que o membro ainda pode pedir. */
+  availableBalance?: number;
   totalEarnings: number;
   totalSpendings: number;
   pagination: {
@@ -186,10 +194,16 @@ export interface CalendarEvent {
   endTime: string;
   location?: string | null;
   createdAt?: string;
+  rsvpCounts?: { GOING: number; MAYBE: number; NOT_GOING: number };
+  myRsvp?: RsvpStatus | null;
 }
+
+export type RsvpStatus = 'GOING' | 'MAYBE' | 'NOT_GOING';
 
 export interface DashboardSummary {
   balance: number;
+  pendingAmount?: number;
+  availableBalance?: number;
   sadAverage: number | null;
   totalSadCount: number;
   latestSad: {

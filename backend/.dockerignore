@@ -1,0 +1,9 @@
+node_modules
+dist
+uploads
+private-data
+tests
+.env
+.env.*
+!.env.example
+*.log

@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-yme_admin}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD no .env}
       POSTGRES_DB: ${POSTGRES_DB:-yme_portal_prod_db}
     volumes:
       - postgres_data_prod:/var/lib/postgresql/data
@@ -16,7 +16,7 @@ services:
       retries: 5
     networks:
       - yme_prod_network
-    # Porta 5432 NÃO exposta para a Internet por razões de segurança (apenas acessível internamente pelo backend)
+    # Porta 5432 NÃO exposta (apenas acessível pelo backend na rede interna)
 
   backend:
     build:
@@ -27,19 +27,23 @@ services:
     environment:
       PORT: 3001
       NODE_ENV: production
-      DATABASE_URL: ${DATABASE_URL}
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
-      CORS_ORIGIN: ${CORS_ORIGIN}
+      DATABASE_URL: ${DATABASE_URL:?Define DATABASE_URL no .env}
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET no .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Define JWT_REFRESH_SECRET no .env}
+      FILE_URL_SECRET: ${FILE_URL_SECRET:-}
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://app.yme.pt}
+      APP_URL: ${APP_URL:-https://app.yme.pt}
       SEED_ADMIN_NAME: ${SEED_ADMIN_NAME:-Direção YME}
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@yme.pt}
-      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
       SMTP_PORT: ${SMTP_PORT:-465}
-      SMTP_USER: ${SMTP_USER}
-      SMTP_PASS: ${SMTP_PASS}
-      SMTP_FROM: ${SMTP_FROM}
-      APP_URL: ${APP_URL:-https://app.yme.pt}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:geral@yme.pt}
     volumes:
       - backend_uploads_prod:/app/uploads
     depends_on:
@@ -47,7 +51,7 @@ services:
         condition: service_healthy
     networks:
       - yme_prod_network
-    # Porta 3001 NÃO exposta para a Internet (o frontend Nginx faz o proxy interno de /api e /uploads)
+    # Porta 3001 NÃO exposta (o nginx faz o proxy interno de /api e /uploads)
 
   frontend:
     build:
@@ -58,8 +62,34 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    volumes:
+      # Certificado "Origin CA" do Cloudflare (origin.pem + origin-key.pem). Se a pasta
+      # estiver vazia, o nginx arranca só em HTTP. Ver ops/README-ops.md.
+      - ./certs:/etc/nginx/certs:ro
     depends_on:
       - backend
+    networks:
+      - yme_prod_network
+
+  # Backups diários automáticos da base de dados e dos ficheiros para ./backups (14 dias)
+  backup:
+    image: postgres:16-alpine
+    container_name: yme_backup_prod
+    restart: unless-stopped
+    entrypoint: ["sh", "/ops/backup.sh"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-yme_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-yme_portal_prod_db}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+    volumes:
+      - ./ops/backup.sh:/ops/backup.sh:ro
+      - ./backups:/backups
+      - backend_uploads_prod:/uploads:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
     networks:
       - yme_prod_network
 

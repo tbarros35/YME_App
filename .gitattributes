@@ -1,0 +1,8 @@
+# Fins de linha consistentes (os scripts .sh correm em Linux/Docker)
+* text=auto eol=lf
+*.sh text eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary
+*.pdf binary

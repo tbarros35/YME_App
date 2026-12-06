@@ -1,25 +1,23 @@
 #!/usr/bin/env bash
-set -e
+# Configura um PostgreSQL LOCAL para desenvolvimento (não usar em produção: aí a BD corre no Docker).
+# Versão anterior abria a BD a toda a internet sem password (trust em 0.0.0.0/0) — removido.
+set -euo pipefail
 
-# Update postgresql.conf to listen on all interfaces
-sed -i "s/#listen_addresses = 'localhost'/listen_addresses = '*'/g" /etc/postgresql/16/main/postgresql.conf || true
-sed -i "s/listen_addresses = 'localhost'/listen_addresses = '*'/g" /etc/postgresql/16/main/postgresql.conf || true
+DB_USER="${DB_USER:-yme_user}"
+DB_NAME="${DB_NAME:-yme_portal_db}"
+DB_PASS="${DB_PASS:-$(openssl rand -hex 16)}"
 
-# Update pg_hba.conf to trust local/IPv4 connections
-cat << 'EOF' > /etc/postgresql/16/main/pg_hba.conf
-local   all             all                                     trust
-host    all             all             127.0.0.1/32            trust
-host    all             all             ::1/128                 trust
-host    all             all             0.0.0.0/0               trust
-host    all             all             ::0/0                   trust
-EOF
+sudo -u postgres psql -v ON_ERROR_STOP=1 <<SQL
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${DB_USER}') THEN
+    CREATE ROLE ${DB_USER} WITH LOGIN PASSWORD '${DB_PASS}' CREATEDB;
+  ELSE
+    ALTER ROLE ${DB_USER} WITH PASSWORD '${DB_PASS}';
+  END IF;
+END \$\$;
+SQL
 
-service postgresql restart
+sudo -u postgres createdb -O "${DB_USER}" "${DB_NAME}" 2>/dev/null || true
 
-sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'postgres';"
-sudo -u postgres psql -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'yme_user') THEN CREATE ROLE yme_user WITH LOGIN PASSWORD 'yme_password_secure' CREATEDB SUPERUSER; END IF; END \$\$;"
-
-sudo -u postgres createdb -O yme_user yme_portal_db || true
-sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE yme_portal_db TO yme_user;"
-
-echo "PostgreSQL fully open & ready!"
+echo "PostgreSQL local pronto (apenas localhost)."
+echo "DATABASE_URL=postgresql://${DB_USER}:${DB_PASS}@localhost:5432/${DB_NAME}?schema=public"

@@ -44,3 +44,14 @@ NAO METER NO GITHUB/
 *.sw?
 .DS_Store
 Thumbs.db
+
+# Dados pessoais de membros (RGPD) - nunca no repositório
+private-data/
+*/private-data/
+*.csv
+processed_members*.json
+
+# Backups e certificados do servidor
+backups/
+certs/
+

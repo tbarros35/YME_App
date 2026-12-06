@@ -19,8 +19,21 @@ const parseCorsOrigins = (raw?: string): string[] => {
  * Em produção, os segredos são obrigatórios: o servidor recusa arrancar sem eles
  * (antes apenas mostrava um aviso e usava segredos conhecidos publicamente).
  */
+// Valores que estiveram publicados no repositório (exemplos/defaults antigos): nunca aceites em produção.
+const PUBLICLY_KNOWN_SECRETS = new Set([
+  'super_secret_jwt_access_token_key_yme_2026',
+  'super_secret_jwt_refresh_token_key_yme_2026',
+  'substitui_por_chave_jwt_aleatoria_minimo_32_chars_123456789',
+  'substitui_por_chave_refresh_aleatoria_minimo_32_chars_987654321',
+  'dev_only_jwt_access_secret_change_me_0000000000',
+  'dev_only_jwt_refresh_secret_change_me_000000000',
+]);
+
 const requireSecret = (name: string, devFallback: string): string => {
   const value = process.env[name];
+  if (isProduction && value && PUBLICLY_KNOWN_SECRETS.has(value)) {
+    throw new Error(`[env] ${name} usa um valor de exemplo que é público. Gera um novo com: openssl rand -hex 32`);
+  }
   if (value && value.length >= 32) return value;
   if (isProduction) {
     throw new Error(

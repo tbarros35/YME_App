@@ -13,6 +13,7 @@ A aplicação corre de forma contentorizada e isolada com **Docker Compose**:
 * **`yme_frontend_prod` (Nginx):** Serve a interface React/Vite compilada e atua como Reverse Proxy seguro para a API interna e ficheiros anexos. Portas expostas: `80` (HTTP) e `443` (HTTPS).
 * **`yme_backend_prod` (Node.js + Prisma):** API REST em Express. Não está exposta diretamente para a internet, comunicando apenas com a rede interna do Docker.
 * **`yme_postgres_prod` (PostgreSQL 16):** Base de dados relacional oficial da associação (membros, avaliações SAD, saldos, tickets). Porta 5432 não exposta ao exterior.
+* **`yme_backup_prod`:** Faz todos os dias um backup da base de dados e dos ficheiros para `~/yme-app/backups` (ver `ops/README-ops.md`).
 * **Volumes Persistentes:**
   * `yme-app_postgres_data_prod`: Guarda os ficheiros físicos da base de dados.
   * `yme-app_backend_uploads_prod`: Guarda os comprovativos e relatórios PDF enviados pelos membros.
@@ -24,17 +25,16 @@ A aplicação corre de forma contentorizada e isolada com **Docker Compose**:
 | Recurso | Detalhes |
 |---|---|
 | **Endereço Web Oficial** | `https://app.yme.pt` |
-| **Endereço IP Direto** | `http://79.72.63.191` |
-| **Gestor de DNS & SSL** | Cloudflare (Conta: `digitaldevelopment@yme.pt`) |
+| **Gestor de DNS & SSL** | Cloudflare (conta institucional da YME — credenciais no gestor de passwords da Direção) |
 | **Utilizador Admin Inicial** | `admin@yme.pt` |
 | **Utilizador SSH do Servidor** | `opc` |
-| **IP do Servidor** | `79.72.63.191` |
+| **IP do Servidor** | Ver Oracle Cloud Console → Compute → Instances (não publicar no repositório) |
 | **Localização do Código no Servidor** | `/home/opc/yme-app` |
 
 ### Como aceder ao servidor via terminal (SSH):
 Com o ficheiro da chave privada (`.key` descarregado na criação da máquina):
 ```powershell
-ssh -i "caminho\para\ssh-key.key" opc@79.72.63.191
+ssh -i "caminho\para\ssh-key.key" opc@<IP_DO_SERVIDOR>
 ```
 
 ---
@@ -48,44 +48,31 @@ Como a conta da Oracle Cloud foi criada com o **email geral da associação**, a
 2. **Oracle Cloud Console:** 
    * A nova direção acede a [cloud.oracle.com](https://cloud.oracle.com) com o nome da conta (`yme`) e o email institucional.
    * Alternativamente, o responsável cessante pode ir a **Identity & Security ➔ Domains ➔ Users ➔ Create User** e adicionar o email do novo responsável de TI como Administrador da conta.
-3. **Chave SSH:** Entregar à nova equipa o ficheiro da chave SSH privada (`.key`) para que possam ligar-se ao servidor sempre que necessário.
-4. **Pronto!** O servidor continua a correr ininterruptamente, sem custos e sem migrações de dados.
+3. **Chave SSH:** Entregar à nova equipa o ficheiro da chave SSH privada (`.key`) por um canal privado (nunca por email/Drive partilhado). Idealmente, a nova equipa gera a sua própria chave e adiciona-a a `~/.ssh/authorized_keys`, removendo a antiga.
+4. **Segredos:** Entregar também o ficheiro `.env` do servidor (palavras-passe da base de dados, SMTP, chaves). Não é preciso mudá-los, mas se alguém sair em más condições, rodar `JWT_SECRET`/`JWT_REFRESH_SECRET` (termina todas as sessões) e a palavra-passe SMTP.
+5. **Admin da app:** Promover a nova Direção a `ADMIN` no backoffice e retirar o acesso de quem sai (desativar a conta).
+6. **Pronto!** O servidor continua a correr ininterruptamente, sem custos e sem migrações de dados.
 
 ---
 
-## 💾 4. Procedimento de Backup e Restauro da Base de Dados
+## 💾 4. Backups da Base de Dados e Ficheiros
 
-Mesmo com o servidor Always Free, recomenda-se realizar uma cópia de segurança semestral ou anual dos dados da associação.
+Os backups são **automáticos e diários** (contentor `yme_backup_prod`), guardados em `~/yme-app/backups` durante 14 dias:
+* `db-AAAAMMDD-HHMM.dump` — base de dados
+* `uploads-AAAAMMDD-HHMM.tar.gz` — relatórios SAD, faturas, comprovativos e fotos
 
-### 📤 1. Fazer Backup no Servidor:
-Ligar ao servidor via SSH e executar:
-```bash
-# 1.1 Criar pasta de backups
-mkdir -p ~/backups && cd ~/backups
+**Responsabilidade da equipa de TI:** garantir que existe uma cópia **fora do servidor** (Oracle Object Storage com `rclone`, ou download periódico para o Google Drive institucional) e testar o restauro uma vez por semestre.
 
-# 1.2 Exportar todo o SQL da base de dados
-docker exec yme_postgres_prod pg_dump -U yme_admin yme_portal_prod_db > yme_db_backup_$(date +%Y%m%d).sql
-
-# 1.3 Compactar ficheiros carregados pelos membros
-tar -czvf yme_uploads_backup_$(date +%Y%m%d).tar.gz /var/lib/docker/volumes/yme-app_backend_uploads_prod/_data
-
-# 1.4 Fazer download dos ficheiros para o Google Drive institucional
-```
-
-### 📥 2. Restaurar Backup (se necessário num servidor novo):
-```bash
-cat yme_db_backup_XXXX.sql | docker exec -i yme_postgres_prod psql -U yme_admin -d yme_portal_prod_db
-```
+Comandos de backup imediato, cópia externa e restauro: ver [`ops/README-ops.md`](ops/README-ops.md) (secção 3).
 
 ---
-
 ## 🚀 5. Como Atualizar o Código em Produção
 
 Sempre que a equipa de Digital Development fizer melhorias ou correções no repositório GitHub (`main`):
 
 1. Ligar ao servidor via SSH:
    ```bash
-   ssh -i "caminho/para/chave.key" opc@79.72.63.191
+   ssh -i "caminho/para/chave.key" opc@<IP_DO_SERVIDOR>
    ```
 2. Puxar as novidades do Git e reconstruir os contentores:
    ```bash
@@ -97,16 +84,11 @@ O Docker faz o build apenas das alterações, corre migrações do Prisma automa
 
 ---
 
-## 🌐 6. Associar Domínio Personalizado (Ex: `portal.yme.pt` ou `app.yme.pt`)
+## 🌐 6. Domínio, HTTPS e Firewall
 
-Quando a YME desejar utilizar um domínio em vez do endereço IP:
+O domínio `app.yme.pt` é gerido no Cloudflare (registo `A` com proxy ativo, nuvem laranja). O HTTPS é feito pelo Cloudflare e, entre o Cloudflare e o servidor, por um **certificado de origem do Cloudflare** (válido 15 anos — não é preciso Certbot nem renovações).
 
-1. No gestor de DNS do domínio da YME (ex: Cloudflare, cPanel, etc.), criar um registo tipo **`A`**:
-   * **Nome:** `portal` (ou `app`)
-   * **Destino/IP:** `79.72.63.191`
-2. No servidor, instalar o Certbot para ativar HTTPS gratuito com certificado SSL automático:
-   ```bash
-   sudo dnf install -y epel-release
-   sudo dnf install -y certbot
-   ```
-3. Atualizar o ficheiro `nginx.conf` com o nome do domínio e os certificados SSL.
+Configuração obrigatória (detalhes em [`ops/README-ops.md`](ops/README-ops.md), secção 2):
+1. Cloudflare em modo **SSL Full (strict)** + **Always Use HTTPS**.
+2. Certificado de origem em `~/yme-app/certs/origin.pem` e `origin-key.pem`.
+3. Firewall da Oracle (Security List) a aceitar as portas 80/443 **apenas dos IPs do Cloudflare**.
